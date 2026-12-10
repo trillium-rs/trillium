@@ -23,7 +23,7 @@ use std::{
         atomic::{AtomicU16, Ordering},
     },
 };
-use trillium_server_common::{Connector, Destination, Transport, url::Url};
+use trillium_server_common::{Destination, Transport, url::Url};
 
 /// DoT transport: the resolver endpoint URL (always `https`, default port 853), a per-resolver DNS
 /// message-ID counter, and the cached driver handle to the live connection.
@@ -155,7 +155,7 @@ impl Dot {
         log::debug!("DoT connecting to {} (alpn dot)", self.resolver);
         let destination =
             Destination::from_url(&self.resolver)?.with_alpn([Cow::Borrowed(&b"dot"[..])]);
-        let transport = client.connector().connect_to(destination).await?;
+        let transport = client.connect_to(destination).await?;
         log::debug!(
             "DoT connected to {}; negotiated alpn {:?}",
             self.resolver,

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.16] - 2026-12-10
+
+### Added
+
+- `Config::with_tcp_keepalive` turns on TCP keepalive probing for accepted connections, so the
+  operating system closes connections whose peer has stopped responding. Off by default.
+- `TcpKeepalive` is re-exported from `trillium`.
+
 ## [0.7.15] - 2026-11-10
 
 ### Fixed

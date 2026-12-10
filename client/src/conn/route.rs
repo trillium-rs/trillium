@@ -108,15 +108,21 @@ impl Conn {
     }
 
     pub(super) async fn connect_route(&self) -> Result<Box<dyn Transport>> {
-        let connector = self.client.connector();
+        let client = &self.client;
         match &self.route {
-            Route::Direct => Ok(connector
-                .connect_to(self.origin_destination().await?)
-                .await?),
-            Route::Forward(proxy) => Ok(connector.connect_to(proxy.destination()?).await?),
+            Route::Direct => Ok(client.connect_to(self.origin_destination().await?).await?),
+            Route::Forward(proxy) => Ok(client.connect_to(proxy.destination()?).await?),
             Route::Tunnel(proxy) => {
                 let origin = self.origin_destination().await?;
-                let tunnel = open_tunnel(connector, proxy, &origin, self.context.config()).await?;
+                let connector = client.connector();
+                let tunnel = open_tunnel(
+                    connector,
+                    proxy,
+                    &origin,
+                    self.context.config(),
+                    client.tcp_keepalive(),
+                )
+                .await?;
                 Ok(connector.connect_over(tunnel, origin).await?)
             }
         }

@@ -10,7 +10,9 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
-use trillium_server_common::{AsyncRead, AsyncWrite, Connector, Destination, Transport, Url};
+use trillium_server_common::{
+    AsyncRead, AsyncWrite, Connector, Destination, TcpKeepalive, Transport, Url,
+};
 
 /// A reference-counted [`SslConnector`] with a sensible default.
 ///
@@ -287,6 +289,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for OpenSslClientTransport<T>
 }
 
 impl<T: Transport> Transport for OpenSslClientTransport<T> {
+    fn set_tcp_keepalive(&mut self, keepalive: Option<TcpKeepalive>) -> Result<()> {
+        match &mut self.0 {
+            Tcp(transport) => transport.set_tcp_keepalive(keepalive),
+            Tls(tls_stream) => tls_stream.get_mut().set_tcp_keepalive(keepalive),
+        }
+    }
+
     fn peer_addr(&self) -> Result<Option<SocketAddr>> {
         self.as_ref().peer_addr()
     }

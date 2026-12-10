@@ -1,6 +1,6 @@
 [package]
 name = "trillium"
-version = "1.4.1"
+version = "1.5.0"
 edition = "2024"
 description = "a modular toolkit for building async web apps"
 license = "MIT OR Apache-2.0"
@@ -23,6 +23,7 @@ serde = ["trillium-http/serde"]
 parse = []
 
 [dependencies]
+fieldwork = "0.5.5"
 futures-lite = "2.6.1"
 log = "0.4.29"
 trillium-http.workspace = true

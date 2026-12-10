@@ -86,7 +86,7 @@ async fn run_proxy(
     let proxy = Proxy::new("http://proxy.example:8080")
         .unwrap()
         .with_connect_header(KnownHeaderName::ProxyAuthorization, "Basic secret");
-    let mut stream = open_tunnel(&connector, &proxy, &origin, &HttpConfig::default()).await?;
+    let mut stream = open_tunnel(&connector, &proxy, &origin, &HttpConfig::default(), None).await?;
     let alpn = stream.negotiated_alpn().map(|a| Cow::Owned(a.into_owned()));
     let mut payload = Vec::new();
     stream.read_to_end(&mut payload).await?;
@@ -255,7 +255,7 @@ async fn invalid_connect_inputs_fail_before_dial() {
             Proxy::new("https://proxy.example:8443").unwrap(),
             |proxy, (name, values)| proxy.with_connect_header(name, values),
         );
-        let error = open_tunnel(&connector, &proxy, &origin, &HttpConfig::default())
+        let error = open_tunnel(&connector, &proxy, &origin, &HttpConfig::default(), None)
             .await
             .err()
             .unwrap();

@@ -12,7 +12,8 @@ use std::{
     sync::Arc,
 };
 use trillium::{
-    Handler, Headers, HttpConfig, Info, KnownHeaderName, Listener, Listeners, Swansong, TypeSet,
+    Handler, Headers, HttpConfig, Info, KnownHeaderName, Listener, Listeners, Swansong,
+    TcpKeepalive, TypeSet,
 };
 use trillium_http::HttpContext;
 use url::Url;
@@ -67,6 +68,7 @@ pub struct Config<ServerType: Server, AcceptorType, QuicType: QuicConfig<ServerT
     pub(crate) context_cell: Arc<AsyncCell<Arc<HttpContext>>>,
     pub(crate) max_connections: Option<usize>,
     pub(crate) nodelay: bool,
+    pub(crate) keepalive: Option<TcpKeepalive>,
     pub(crate) port: Option<u16>,
     pub(crate) register_signals: bool,
     pub(crate) runtime: ServerType::Runtime,
@@ -101,6 +103,7 @@ where
             quic,
             max_connections,
             nodelay,
+            keepalive,
             binding,
             host,
             port,
@@ -119,6 +122,7 @@ where
             runtime,
             max_connections,
             nodelay,
+            keepalive,
             register_signals,
         );
 
@@ -258,6 +262,21 @@ where
         self
     }
 
+    /// Turns on TCP keepalive probing for accepted connections, with the provided timing.
+    ///
+    /// The operating system then closes connections whose peer has stopped responding, such as
+    /// a client that lost its network without closing. Connections to a reachable peer are
+    /// unaffected, no matter how long they stay quiet.
+    ///
+    /// This applies to TCP listeners. Other transports, such as Unix domain sockets, ignore it.
+    ///
+    /// **Default**: off. This default is not covered by this crate's compatibility guarantees
+    /// between breaking releases: a later breaking release may turn keepalive on by default.
+    pub fn with_tcp_keepalive(mut self, keepalive: TcpKeepalive) -> Self {
+        self.keepalive = Some(keepalive);
+        self
+    }
+
     /// Configures the server to listen on the ip and port specified
     /// by the provided socketaddr. This is identical to
     /// `self.with_host(&socketaddr.ip().to_string()).with_port(socketaddr.port())`
@@ -277,6 +296,7 @@ where
             host: self.host,
             port: self.port,
             nodelay: self.nodelay,
+            keepalive: self.keepalive,
             register_signals: self.register_signals,
             max_connections: self.max_connections,
             context_cell: self.context_cell,
@@ -297,6 +317,7 @@ where
             host: self.host,
             port: self.port,
             nodelay: self.nodelay,
+            keepalive: self.keepalive,
             register_signals: self.register_signals,
             max_connections: self.max_connections,
             context_cell: self.context_cell,
@@ -418,8 +439,8 @@ impl<ServerType: Server> Config<ServerType, ()> {
 
     /// Upgrade this single-listener configuration into a multi-listener [`ListenerConfig`],
     /// carrying over the global server configuration — HTTP config, shared state, [`Swansong`],
-    /// `nodelay`, max-connections, and signal handling — but no listener binding. Bind one or
-    /// more listeners explicitly on the returned builder
+    /// `nodelay`, TCP keepalive, max-connections, and signal handling — but no listener binding.
+    /// Bind one or more listeners explicitly on the returned builder
     /// ([`bind_tcp`](ListenerConfig::bind_tcp), [`bind_tls`](ListenerConfig::bind_tls),
     /// [`bind_quic`](ListenerConfig::bind_quic), [`bind_env`](ListenerConfig::bind_env), …).
     ///
@@ -441,6 +462,7 @@ impl<ServerType: Server> Config<ServerType, ()> {
             self.runtime,
             self.max_connections,
             self.nodelay,
+            self.keepalive,
             self.register_signals,
         )
     }
@@ -454,6 +476,7 @@ impl<ServerType: Server> Default for Config<ServerType, ()> {
             port: None,
             host: None,
             nodelay: false,
+            keepalive: None,
             register_signals: cfg!(unix),
             max_connections: None,
             context_cell: AsyncCell::shared(),

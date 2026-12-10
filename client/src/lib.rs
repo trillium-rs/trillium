@@ -206,7 +206,7 @@ pub use trillium_http::{
     Method, Result, Status, Version,
 };
 pub use trillium_server_common::{
-    ArcedConnector, ArcedQuicClientConfig, Connector, QuicClientConfig, Url, url,
+    ArcedConnector, ArcedQuicClientConfig, Connector, QuicClientConfig, TcpKeepalive, Url, url,
 };
 // Retained only so that code naming `trillium_client::async_tungstenite` keeps building;
 // remove it at the next breaking release.

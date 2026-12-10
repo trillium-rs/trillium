@@ -13,7 +13,7 @@ use std::{
 };
 use trillium_http::{Buffer, Error, HttpConfig, Result};
 use trillium_macros::{AsyncWrite, Transport};
-use trillium_server_common::{Connector, Destination, Transport, url};
+use trillium_server_common::{Connector, Destination, TcpKeepalive, Transport, url};
 
 /// An error returned when an HTTP proxy rejects a `CONNECT` request.
 ///
@@ -93,14 +93,24 @@ impl<T> Tunnel<T> {
     }
 }
 
+pub(crate) fn apply_tcp_keepalive(transport: &mut impl Transport, keepalive: Option<TcpKeepalive>) {
+    if keepalive.is_some()
+        && let Err(error) = transport.set_tcp_keepalive(keepalive)
+    {
+        log::warn!("unable to configure tcp keepalive: {error}");
+    }
+}
+
 pub(crate) async fn open_tunnel<C: Connector + ?Sized>(
     connector: &C,
     proxy: &Proxy,
     origin: &Destination,
     config: &HttpConfig,
+    tcp_keepalive: Option<TcpKeepalive>,
 ) -> Result<Box<dyn Transport>> {
     let request = build_connect_request(proxy, origin)?;
     let mut transport = connector.connect_to(proxy.destination()?).await?;
+    apply_tcp_keepalive(&mut transport, tcp_keepalive);
     let leftover = handshake(&mut transport, &request, config).await?;
     Ok(Box::new(Tunnel {
         transport,
