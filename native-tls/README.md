@@ -11,6 +11,8 @@
 [docs-badge]: https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square
 [docs]: https://docs.rs/trillium-native-tls
 
+> ⚠️ **Deprecated.** On macOS, the platform TLS this crate wraps stops at TLS 1.2 and has no post-quantum key exchange, and on every platform this adapter does not negotiate HTTP/2. Use [trillium-rustls](https://docs.rs/trillium-rustls), or [trillium-openssl](https://docs.rs/trillium-openssl) to link the system OpenSSL.
+
 TLS adapter for Trillium using [native-tls](https://docs.rs/native-tls), which delegates to the platform's built-in TLS implementation (SChannel on Windows, Secure Transport on macOS, OpenSSL on Linux). Provides `NativeTlsAcceptor` for servers and `NativeTlsClientTransport` for clients.
 
 ## Example

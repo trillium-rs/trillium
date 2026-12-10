@@ -1,3 +1,8 @@
+#![allow(
+    deprecated,
+    reason = "exercises the deprecated trillium-native-tls types"
+)]
+
 use trillium::Conn;
 use trillium_native_tls::NativeTlsAcceptor;
 

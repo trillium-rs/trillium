@@ -1,3 +1,8 @@
+#![allow(
+    deprecated,
+    reason = "exercises the deprecated trillium-native-tls types"
+)]
+
 use rcgen::generate_simple_self_signed;
 use std::sync::Arc;
 use trillium_native_tls::{NativeTlsConfig, async_native_tls, native_tls};

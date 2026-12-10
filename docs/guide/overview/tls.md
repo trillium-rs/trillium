@@ -31,6 +31,8 @@ pub fn main() {
 
 [rustdocs](https://docs.trillium.rs/trillium_native_tls)
 
+> ⚠️ `trillium-native-tls` is deprecated. On macOS, the platform TLS it wraps stops at TLS 1.2 and has no post-quantum key exchange. Use `trillium-rustls` or `trillium-openssl`.
+
 ```rust
 # [dependencies]
 # trillium = { path = "../trillium" }

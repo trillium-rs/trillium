@@ -19,6 +19,11 @@ use trillium_server_common::{Acceptor, AsyncRead, AsyncWrite, Transport};
 /// trillium [`Acceptor`] for native-tls
 
 #[derive(Clone, Debug)]
+#[deprecated(
+    note = "trillium-native-tls is deprecated: on macOS it cannot negotiate TLS 1.3 or \
+            post-quantum key exchange, and it never negotiates HTTP/2. Use trillium-rustls or \
+            trillium-openssl."
+)]
 pub struct NativeTlsAcceptor(TlsAcceptor);
 
 impl NativeTlsAcceptor {

@@ -8,10 +8,25 @@ pub(crate) fn crypto_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider
 
 #[cfg(all(not(feature = "aws-lc-rs"), feature = "ring"))]
 pub(crate) fn crypto_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    static DEPRECATION_WARNING: std::sync::Once = std::sync::Once::new();
+
     #[cfg(feature = "custom-crypto-provider")]
     log::error!("multiple crypto provider features enabled, choosing ring");
 
-    rustls::crypto::ring::default_provider().into()
+    DEPRECATION_WARNING.call_once(|| {
+        log::warn!(concat!(
+            "the `ring` feature of trillium-quinn is deprecated: ring has no post-quantum key ",
+            "exchange. Use the default `aws-lc-rs` feature, or enable `custom-crypto-provider` ",
+            "and install ring as the process-default provider to keep using it."
+        ));
+    });
+
+    #[allow(
+        deprecated,
+        reason = "the `ring` feature selects this provider by name"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.into()
 }
 
 #[cfg(all(
@@ -44,4 +59,15 @@ To use `custom-crypto-provider`, either configure a `rustls::ServerConfig::build
          and pass it to `trillium_quinn::QuicConfig::from_rustls_server_config`, or use \
          `rustls::crypto::CryptoProvider::install_default` before building the config.\n\n"
     )
+}
+
+#[cfg(all(test, feature = "aws-lc-rs"))]
+mod tests {
+    use rustls::NamedGroup;
+
+    #[test]
+    fn default_provider_prefers_hybrid_post_quantum_key_exchange() {
+        let provider = super::crypto_provider();
+        assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+    }
 }

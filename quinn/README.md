@@ -11,7 +11,7 @@
 [docs-badge]: https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square
 [docs]: https://docs.rs/trillium-quinn
 
-Quinn-backed QUIC transport for Trillium, enabling HTTP/3 alongside any Trillium server adapter. Add `QuicConfig` to your server config and TLS acceptor to serve HTTP/3 and HTTP/1.x on the same port. Requires TLS; default crypto backend is `aws-lc-rs` (or `ring` via feature flag).
+Quinn-backed QUIC transport for Trillium, enabling HTTP/3 alongside any Trillium server adapter. Add `QuicConfig` to your server config and TLS acceptor to serve HTTP/3 and HTTP/1.x on the same port. Requires TLS; the default crypto backend is `aws-lc-rs`.
 
 ## Example
 

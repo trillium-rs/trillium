@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-12-10
+
+### Changed
+
+- Requires rustls 0.23.48 or newer, so the default `aws-lc-rs` backend always prefers the hybrid
+  post-quantum key exchange X25519MLKEM768. With older rustls releases it was offered at the lowest
+  priority. Peers without it still negotiate a classical key exchange.
+
+### Deprecated
+
+- The `ring` feature: ring has no post-quantum key exchange. Selecting it logs a warning once per
+  process. To keep using ring, enable `custom-crypto-provider` and install ring as the
+  process-default provider.
+
 ## [0.1.8] - 2026-11-06
 
 ### Added

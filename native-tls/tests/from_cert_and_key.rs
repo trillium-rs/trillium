@@ -10,6 +10,11 @@
 //! key). Windows EC users should reach for `trillium-rustls` or supply a
 //! pre-built PKCS#12 archive via [`NativeTlsAcceptor::from_pkcs12`].
 
+#![allow(
+    deprecated,
+    reason = "exercises the deprecated trillium-native-tls types"
+)]
+
 use trillium_native_tls::NativeTlsAcceptor;
 
 const RSA_CERT: &[u8] = include_bytes!("fixtures/rsa.crt");
