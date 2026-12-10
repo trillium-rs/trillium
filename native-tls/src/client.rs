@@ -13,6 +13,11 @@ use trillium_server_common::{
 
 /// Configuration for the native tls client connector
 #[derive(Clone)]
+#[deprecated(
+    note = "trillium-native-tls is deprecated: on macOS it cannot negotiate TLS 1.3 or \
+            post-quantum key exchange, and it never negotiates HTTP/2. Use trillium-rustls or \
+            trillium-openssl."
+)]
 pub struct NativeTlsConfig<Config> {
     /// configuration for the inner Connector (usually tcp)
     pub tcp_config: Config,

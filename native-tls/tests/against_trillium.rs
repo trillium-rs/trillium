@@ -1,3 +1,8 @@
+#![allow(
+    deprecated,
+    reason = "exercises the deprecated trillium-native-tls types"
+)]
+
 use std::{env::var, error::Error, fs::read, future::Future};
 use test_harness::test;
 use trillium_client::Client;

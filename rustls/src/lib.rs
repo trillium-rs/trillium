@@ -45,7 +45,13 @@
 //! be selected if the feature is enabled. If either of the other two cryptographic backends are
 //! selected, trillium-rustls will log an error but use `aws-lc-rs`.
 //!
+//! With this backend, clients and servers prefer the hybrid post-quantum key exchange
+//! `X25519MLKEM768`, and negotiate a classical key exchange with peers that don't support it.
+//!
 //! ### `ring`
+//!
+//! ⚠️ Deprecated: ring has no post-quantum key exchange, and selecting it logs a warning. To keep
+//! using ring, enable `custom-crypto-provider` and install ring as the process-default provider.
 //!
 //! If this feature is enabled, this backend will be selected even if `custom-crypto-provider` is
 //! also enabled.

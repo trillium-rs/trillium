@@ -11,7 +11,7 @@
 [docs-badge]: https://img.shields.io/badge/docs-latest-blue.svg?style=flat-square
 [docs]: https://docs.rs/trillium-rustls
 
-TLS adapter for Trillium using [rustls](https://docs.rs/rustls). Provides `RustlsAcceptor` for TLS-secured servers and `RustlsClientTransport` for TLS-capable clients. The default crypto backend is `aws-lc-rs`; opt into `ring` or `custom-crypto-provider` via cargo features.
+TLS adapter for Trillium using [rustls](https://docs.rs/rustls). Provides `RustlsAcceptor` for TLS-secured servers and `RustlsClientTransport` for TLS-capable clients. The default crypto backend is `aws-lc-rs`, which prefers hybrid post-quantum key exchange; bring a different rustls crypto provider with the `custom-crypto-provider` cargo feature.
 
 ## Example
 

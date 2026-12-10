@@ -38,7 +38,7 @@ As with HTTP/2, the same handler receives `Conn` objects regardless of whether t
 
 ## Crypto providers
 
-`trillium-quinn` uses `aws-lc-rs` as its crypto backend by default. To use `ring` instead, enable the `ring` feature and disable `aws-lc-rs`.
+`trillium-quinn` uses `aws-lc-rs` as its crypto backend by default, which prefers hybrid post-quantum key exchange. To use a different rustls crypto provider, disable `aws-lc-rs`, enable `custom-crypto-provider`, and install your provider as the process default.
 
 ## HTTP/3 client
 

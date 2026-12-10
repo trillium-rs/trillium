@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.6] - 2026-12-10
+
+### Deprecated
+
+- This crate is deprecated, and `NativeTlsAcceptor` and `NativeTlsConfig` now produce deprecation
+  warnings. On macOS, the platform TLS it wraps stops at TLS 1.2 and has no post-quantum key
+  exchange, and on every platform it does not negotiate HTTP/2. Use `trillium-rustls` or
+  `trillium-openssl`.
+
 ## [0.6.5] - 2026-12-10
 
 ### Added

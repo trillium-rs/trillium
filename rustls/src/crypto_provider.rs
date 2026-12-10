@@ -1,4 +1,4 @@
-use futures_rustls::rustls::crypto::CryptoProvider;
+use rustls::crypto::CryptoProvider;
 use std::sync::Arc;
 
 #[cfg(feature = "aws-lc-rs")]
@@ -6,14 +6,30 @@ pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
     #[cfg(any(feature = "ring", feature = "custom-crypto-provider"))]
     log::error!("multiple crypto provider features enabled, choosing aws-lc-rs");
 
-    futures_rustls::rustls::crypto::aws_lc_rs::default_provider().into()
+    rustls::crypto::aws_lc_rs::default_provider().into()
 }
 
 #[cfg(all(not(feature = "aws-lc-rs"), feature = "ring"))]
 pub(crate) fn crypto_provider() -> Arc<CryptoProvider> {
+    static DEPRECATION_WARNING: std::sync::Once = std::sync::Once::new();
+
     #[cfg(feature = "custom-crypto-provider")]
     log::error!("multiple crypto provider features enabled, choosing ring");
-    futures_rustls::rustls::crypto::ring::default_provider().into()
+
+    DEPRECATION_WARNING.call_once(|| {
+        log::warn!(concat!(
+            "the `ring` feature of trillium-rustls is deprecated: ring has no post-quantum key ",
+            "exchange. Use the default `aws-lc-rs` feature, or enable `custom-crypto-provider` ",
+            "and install ring as the process-default provider to keep using it."
+        ));
+    });
+
+    #[allow(
+        deprecated,
+        reason = "the `ring` feature selects this provider by name"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    provider.into()
 }
 
 #[cfg(all(
@@ -45,4 +61,15 @@ To use `custom-crypto-provider`, either configure a `ClientConfig::builder_with_
          it to `trillium_rustls::RustlsConfig::new` or use `CryptoProvider::install_default` \
          before building the trillium_rustls::RustlsConfig::default().\n\n"
     )
+}
+
+#[cfg(all(test, feature = "aws-lc-rs"))]
+mod tests {
+    use rustls::NamedGroup;
+
+    #[test]
+    fn default_provider_prefers_hybrid_post_quantum_key_exchange() {
+        let provider = super::crypto_provider();
+        assert_eq!(provider.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+    }
 }

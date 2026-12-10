@@ -6,8 +6,8 @@
 //! # Crypto provider
 //!
 //! TLS is required for HTTP/3. Select a crypto provider feature:
-//! - `aws-lc-rs` (default)
-//! - `ring` — use the ring crypto library instead
+//! - `aws-lc-rs` (default) — prefers the hybrid post-quantum key exchange `X25519MLKEM768`
+//! - `ring` — deprecated: ring has no post-quantum key exchange, and selecting it logs a warning
 //! - `custom-crypto-provider` — bring your own provider via
 //!   `rustls::crypto::CryptoProvider::install_default`
 //!
