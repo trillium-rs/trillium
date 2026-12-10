@@ -1,3 +1,4 @@
+use crate::TcpKeepalive;
 use futures_lite::{AsyncRead, AsyncWrite};
 use std::{any::Any, borrow::Cow, io::Result, net::SocketAddr, time::Duration};
 
@@ -52,6 +53,19 @@ pub trait Transport: Any + AsyncRead + AsyncWrite + Unpin + Send + Sync + 'stati
         Ok(())
     }
 
+    /// # Turns TCP keepalive probing on with the provided timing, or off with `None`.
+    ///
+    /// Optional to implement. A transport that isn't a TCP connection has nothing to probe and
+    /// keeps the default, which does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Return an error if this transport supports keepalive and attempting to configure it is
+    /// unsuccessful.
+    fn set_tcp_keepalive(&mut self, keepalive: Option<TcpKeepalive>) -> Result<()> {
+        Ok(())
+    }
+
     /// # Returns the socket address of the remote peer of this transport.
     ///
     /// # Errors
@@ -88,6 +102,10 @@ impl Transport for Box<dyn Transport> {
 
     fn set_ip_ttl(&mut self, ttl: u32) -> Result<()> {
         (**self).set_ip_ttl(ttl)
+    }
+
+    fn set_tcp_keepalive(&mut self, keepalive: Option<TcpKeepalive>) -> Result<()> {
+        (**self).set_tcp_keepalive(keepalive)
     }
 
     fn peer_addr(&self) -> Result<Option<SocketAddr>> {

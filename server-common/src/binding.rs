@@ -192,6 +192,10 @@ where
         self.as_transport_mut().set_ip_ttl(ttl)
     }
 
+    fn set_tcp_keepalive(&mut self, keepalive: Option<trillium::TcpKeepalive>) -> Result<()> {
+        self.as_transport_mut().set_tcp_keepalive(keepalive)
+    }
+
     fn peer_addr(&self) -> Result<Option<std::net::SocketAddr>> {
         self.as_transport().peer_addr()
     }

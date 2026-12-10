@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-10
+
+### Added
+
+- TCP keepalive for server connections: `trillium_smol::config().with_tcp_keepalive(TcpKeepalive::default())`
+  has the operating system close connections whose peer has stopped responding. Off by default.
+  `TcpKeepalive` is exported from `trillium`.
+- `SmolTransport<TcpStream>` implements `Transport::set_tcp_keepalive`.
+
 ## [0.7.0] - 2026-06-24
 
 ### Added

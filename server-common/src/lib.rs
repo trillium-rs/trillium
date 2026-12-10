@@ -28,7 +28,7 @@
 mod readme {}
 
 pub use futures_lite::{AsyncRead, AsyncWrite, Stream};
-pub use trillium::{Info, Transport};
+pub use trillium::{Info, TcpKeepalive, Transport};
 pub use url::{self, Url};
 
 mod config;

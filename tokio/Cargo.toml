@@ -1,6 +1,6 @@
 [package]
 name = "trillium-tokio"
-version = "0.6.4"
+version = "0.6.5"
 authors = ["Jacob Rothstein <hi@jbr.me>"]
 edition = "2024"
 description = "tokio runtime adapter for trillium.rs"
@@ -19,11 +19,12 @@ reuseport = ["trillium-server-common/reuseport"]
 [dependencies]
 async-compat = "0.2.5"
 log = "0.4.29"
+socket2 = { version = "0.6", features = ["all"] }
 tokio-stream = { version = "0.1.18", features = ["net"] }
-trillium.workspace = true
+trillium = { version = "1.5.0", path = "../trillium" }
 trillium-http.workspace = true
 trillium-macros.workspace = true
-trillium-server-common = { version = "0.7.5", path = "../server-common" }
+trillium-server-common = { version = "0.7.16", path = "../server-common" }
 
 [dependencies.tokio]
 version = "1.50.0"

@@ -45,6 +45,9 @@ pub use trillium_http::{
     HttpContext, KnownHeaderName, Method, Status, Swansong, TypeSet, Version,
 };
 
+mod tcp_keepalive;
+pub use tcp_keepalive::TcpKeepalive;
+
 mod transport;
 pub use transport::Transport;
 

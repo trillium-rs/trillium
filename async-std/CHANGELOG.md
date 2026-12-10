@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.4] - 2026-12-10
+
+### Added
+
+- TCP keepalive for server connections: `trillium_async_std::config().with_tcp_keepalive(TcpKeepalive::default())`
+  has the operating system close connections whose peer has stopped responding. Off by default.
+  `TcpKeepalive` is exported from `trillium`.
+- `AsyncStdTransport<TcpStream>` implements `Transport::set_tcp_keepalive`.
+
 ## [0.6.3] - 2026-06-16
 
 ### Added

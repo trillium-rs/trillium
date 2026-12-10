@@ -16,7 +16,7 @@ use std::{
 };
 #[cfg(unix)]
 use std::{os::unix::net::UnixListener, path::Path};
-use trillium::Handler;
+use trillium::{Handler, TcpKeepalive};
 use trillium_http::HttpContext;
 
 mod helpers;
@@ -66,14 +66,15 @@ type ReuseportListener<ServerType> = (
 ///
 /// Construct one from a [`Config`](crate::Config) with
 /// [`Config::listeners`](crate::Config::listeners): the global server configuration (swansong,
-/// shared state, HTTP config, nodelay, max-connections, signals) is set on the `Config`, then
-/// carried over; the builder adds listener topology.
+/// shared state, HTTP config, nodelay, TCP keepalive, max-connections, signals) is set on the
+/// `Config`, then carried over; the builder adds listener topology.
 pub struct ListenerConfig<ServerType: Server> {
     context: HttpContext,
     context_cell: Arc<AsyncCell<Arc<HttpContext>>>,
     runtime: ServerType::Runtime,
     max_connections: Option<usize>,
     nodelay: bool,
+    keepalive: Option<TcpKeepalive>,
     register_signals: bool,
     listeners: Vec<(
         ListenerSource<ServerType>,
@@ -91,6 +92,7 @@ impl<ServerType: Server> Debug for ListenerConfig<ServerType> {
         f.debug_struct("ListenerConfig")
             .field("max_connections", &self.max_connections)
             .field("nodelay", &self.nodelay)
+            .field("keepalive", &self.keepalive)
             .field("register_signals", &self.register_signals)
             .field("listeners", &self.listeners.len())
             .field("quic_listeners", &self.quic_listeners)
@@ -109,6 +111,7 @@ impl<ServerType: Server> ListenerConfig<ServerType> {
         runtime: ServerType::Runtime,
         max_connections: Option<usize>,
         nodelay: bool,
+        keepalive: Option<TcpKeepalive>,
         register_signals: bool,
     ) -> Self {
         Self {
@@ -117,6 +120,7 @@ impl<ServerType: Server> ListenerConfig<ServerType> {
             runtime,
             max_connections,
             nodelay,
+            keepalive,
             register_signals,
             listeners: Vec::new(),
             quic_listeners: Vec::new(),
@@ -334,6 +338,7 @@ impl<ServerType: Server> ListenerConfig<ServerType> {
             runtime,
             max_connections,
             nodelay,
+            keepalive,
             register_signals,
             listeners,
             quic_listeners,
@@ -381,6 +386,7 @@ impl<ServerType: Server> ListenerConfig<ServerType> {
             runtime,
             max_connections,
             nodelay,
+            keepalive,
             alt_svc,
         };
 

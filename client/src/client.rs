@@ -10,7 +10,8 @@ use trillium_http::{
     ReceivedBodyState, TypeSet,
 };
 use trillium_server_common::{
-    ArcedConnector, ArcedQuicClientConfig, Connector, QuicClientConfig, Transport, url::Url,
+    ArcedConnector, ArcedQuicClientConfig, Connector, Destination, QuicClientConfig, TcpKeepalive,
+    Transport, url::Url,
 };
 
 /// Default maximum idle time for a pooled HTTP/1.1 connection. A warm keepalive connection is
@@ -146,6 +147,25 @@ pub struct Client {
     #[field(get, set, with, copy, without, option_set_some)]
     timeout: Option<Duration>,
 
+    /// TCP keepalive probe timing for the connections this client opens, including connections
+    /// to a proxy.
+    ///
+    /// With keepalive on, the operating system closes a connection whose peer has stopped
+    /// responding, so a request waiting on a server that vanished without closing fails instead
+    /// of waiting indefinitely. The probes also keep an otherwise quiet connection from being
+    /// dropped as idle by a NAT gateway or load balancer along the way.
+    ///
+    /// Keepalive is applied through [`Transport::set_tcp_keepalive`]. A connector whose transport
+    /// does not implement that, or does not pass it along to the TCP connection it wraps, is
+    /// unaffected by this setting. HTTP/3 connections are also unaffected: QUIC does not run over
+    /// TCP.
+    ///
+    /// Off by default. The default is not covered by this crate's compatibility guarantees
+    /// between breaking releases: a later breaking release may turn keepalive on by default. If
+    /// you depend on it being off, call [`without_tcp_keepalive`](Self::without_tcp_keepalive).
+    #[field(get, set, with, copy, without, option_set_some)]
+    tcp_keepalive: Option<TcpKeepalive>,
+
     /// Default for [`Conn::strict_http_version`] on every conn this client builds.
     ///
     /// Off by default. When on, a request that cannot be carried by the protocol it was matched
@@ -259,6 +279,7 @@ impl Client {
             default_headers: Arc::new(default_request_headers()),
             timeout: None,
             strict_http_version: false,
+            tcp_keepalive: None,
             context: Default::default(),
             handler: ArcedClientHandler::new(()),
             #[cfg(feature = "hickory")]
@@ -320,6 +341,7 @@ impl Client {
             default_headers: Arc::new(default_request_headers()),
             timeout: None,
             strict_http_version: false,
+            tcp_keepalive: None,
             context: Arc::new(context),
             handler: ArcedClientHandler::new(()),
             #[cfg(feature = "hickory")]
@@ -481,6 +503,16 @@ impl Client {
     /// borrow the connector for this client
     pub fn connector(&self) -> &ArcedConnector {
         &self.config
+    }
+
+    /// Open a connection to `destination` with this client's connector and socket configuration.
+    pub(crate) async fn connect_to(
+        &self,
+        destination: Destination,
+    ) -> std::io::Result<Box<dyn Transport>> {
+        let mut transport = self.config.connect_to(destination).await?;
+        crate::proxy::connect::apply_tcp_keepalive(&mut transport, self.tcp_keepalive);
+        Ok(transport)
     }
 
     /// The pool implementation accumulates a small memory footprint for each new host. If

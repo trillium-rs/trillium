@@ -23,7 +23,7 @@ use std::{
     net::{SocketAddr, UdpSocket as StdUdpSocket},
     sync::Arc,
 };
-use trillium::{Handler, Info, Listener, ListenerKind, Listeners};
+use trillium::{Handler, Info, Listener, ListenerKind, Listeners, TcpKeepalive};
 use trillium_http::HttpContext;
 
 /// A QUIC endpoint constructed at spawn time, paired with the resolved address it bound (`None` if
@@ -233,6 +233,7 @@ pub(super) struct Shared<ServerType: Server, H: Handler> {
     pub(super) runtime: ServerType::Runtime,
     pub(super) max_connections: Option<usize>,
     pub(super) nodelay: bool,
+    pub(super) keepalive: Option<TcpKeepalive>,
     pub(super) alt_svc: HashMap<u16, &'static str>,
 }
 
@@ -245,6 +246,7 @@ impl<ServerType: Server, H: Handler> Clone for Shared<ServerType, H> {
             runtime: self.runtime.clone(),
             max_connections: self.max_connections,
             nodelay: self.nodelay,
+            keepalive: self.keepalive,
             alt_svc: self.alt_svc.clone(),
         }
     }
@@ -269,6 +271,7 @@ impl<ServerType: Server, H: Handler> Shared<ServerType, H> {
             acceptor,
             max_connections: self.max_connections,
             nodelay: self.nodelay,
+            keepalive: self.keepalive,
             runtime,
             context: self.context.clone(),
             listener,

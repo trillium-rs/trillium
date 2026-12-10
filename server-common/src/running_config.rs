@@ -1,7 +1,7 @@
 use crate::{Acceptor, ArcHandler, RuntimeTrait, Server, h2, unmap_ipv4};
 use futures_lite::{AsyncReadExt, AsyncWriteExt};
 use std::{io::ErrorKind, net::IpAddr, sync::Arc, time::Duration};
-use trillium::{Conn, Handler, KnownHeaderName, Listener, Transport};
+use trillium::{Conn, Handler, KnownHeaderName, Listener, TcpKeepalive, Transport};
 use trillium_http::{
     Error, HttpContext, SERVICE_UNAVAILABLE,
     h1::{H1Connection, H1ConnectionResult},
@@ -29,6 +29,7 @@ pub struct RunningConfig<ServerType: Server, AcceptorType> {
     pub(crate) acceptor: AcceptorType,
     pub(crate) max_connections: Option<usize>,
     pub(crate) nodelay: bool,
+    pub(crate) keepalive: Option<TcpKeepalive>,
     pub(crate) runtime: ServerType::Runtime,
     pub(crate) context: Arc<HttpContext>,
     /// The listener feeding this loop, stamped into each conn's state as its provenance (and, for
@@ -79,6 +80,9 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
         }
 
         trillium::log_error!(stream.set_nodelay(self.nodelay));
+        if self.keepalive.is_some() {
+            trillium::log_error!(stream.set_tcp_keepalive(self.keepalive));
+        }
 
         let peer_ip = stream
             .peer_addr()

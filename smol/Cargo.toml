@@ -1,6 +1,6 @@
 [package]
 name = "trillium-smol"
-version = "0.7.0"
+version = "0.7.1"
 authors = ["Jacob Rothstein <hi@jbr.me>"]
 edition = "2024"
 description = "smol runtime adapter for trillium.rs"
@@ -24,10 +24,11 @@ async-net = "2.0.0"
 async-task = "4.7.1"
 futures-lite = "2.6.1"
 log = "0.4.29"
-trillium.workspace = true
+socket2 = { version = "0.6", features = ["all"] }
+trillium = { version = "1.5.0", path = "../trillium" }
 trillium-http.workspace = true
 trillium-macros.workspace = true
-trillium-server-common = { version = "0.7.5", path = "../server-common" }
+trillium-server-common = { version = "0.7.16", path = "../server-common" }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4.3"

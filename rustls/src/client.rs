@@ -25,7 +25,9 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
-use trillium_server_common::{AsyncRead, AsyncWrite, Connector, Destination, Transport, Url};
+use trillium_server_common::{
+    AsyncRead, AsyncWrite, Connector, Destination, TcpKeepalive, Transport, Url,
+};
 
 /// Rustls [`ClientConfig`] wrapper used by [`RustlsConfig`].
 ///
@@ -368,6 +370,13 @@ where
 }
 
 impl<T: Transport> Transport for RustlsClientTransport<T> {
+    fn set_tcp_keepalive(&mut self, keepalive: Option<TcpKeepalive>) -> Result<()> {
+        match &mut self.0 {
+            Tcp(transport) => transport.set_tcp_keepalive(keepalive),
+            Tls(tls_stream) => tls_stream.get_mut().0.set_tcp_keepalive(keepalive),
+        }
+    }
+
     fn peer_addr(&self) -> Result<Option<SocketAddr>> {
         self.as_ref().peer_addr()
     }

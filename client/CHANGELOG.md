@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.22] - 2026-12-10
+
+### Added
+
+- `Client::with_tcp_keepalive` turns on TCP keepalive probing for the connections the client opens,
+  with timing described by `TcpKeepalive`. The operating system then closes a connection whose
+  peer has stopped responding, so a request waiting on a vanished server fails instead of waiting
+  indefinitely. Off by default; `Client::without_tcp_keepalive` turns it back off. Connectors whose
+  transport does not implement `Transport::set_tcp_keepalive` are unaffected, as are HTTP/3
+  connections.
+
 ## [0.9.21] - 2026-11-05
 
 ### Added
