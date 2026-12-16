@@ -72,7 +72,7 @@ impl TestTransport {
 
     /// close this transport, representing a disconnection
     pub fn close(&mut self) {
-        self.read.close();
+        self.read.close_reader();
         self.write.close();
     }
 
@@ -81,10 +81,10 @@ impl TestTransport {
     // immediately with an appropriate value (see the documentation of Shutdown).
     pub fn shutdown(&self, how: Shutdown) {
         match how {
-            Shutdown::Read => self.read.close(),
+            Shutdown::Read => self.read.close_reader(),
             Shutdown::Write => self.write.close(),
             Shutdown::Both => {
-                self.read.close();
+                self.read.close_reader();
                 self.write.close();
             }
         }
@@ -125,7 +125,45 @@ struct CloseableCursorInner {
     data: Vec<u8>,
     cursor: usize,
     waker: Option<Waker>,
-    closed: bool,
+    writer_closed: bool,
+    reader_closed: bool,
+    bytes_discarded_after_reader_closed: usize,
+}
+
+/// A writer whose reader has gone away has this many bytes accepted and discarded before its
+/// writes fail, as a socket's send buffer absorbs writes until the peer's reset arrives. Bounding
+/// by bytes instead of time keeps the outcome of a write independent of whether it was scheduled
+/// before or after the reader closed.
+const WRITE_AFTER_READER_CLOSED_BUDGET: usize = 64 * 1024;
+
+impl CloseableCursorInner {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.writer_closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+
+        if !self.reader_closed {
+            self.data.extend_from_slice(buf);
+            self.wake();
+            return Ok(buf.len());
+        }
+
+        let remaining_budget =
+            WRITE_AFTER_READER_CLOSED_BUDGET - self.bytes_discarded_after_reader_closed;
+        if remaining_budget == 0 {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+
+        let accepted = buf.len().min(remaining_budget);
+        self.bytes_discarded_after_reader_closed += accepted;
+        Ok(accepted)
+    }
+
+    fn wake(&mut self) {
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -158,13 +196,18 @@ impl CloseableCursor {
         inner.data.len() == inner.cursor
     }
 
-    /// close this cursor, waking any pending polls
+    /// close this cursor from its writing end, waking any pending polls. Reads reach the end of
+    /// the content once the remaining content has been read, and further writes fail.
     pub fn close(&self) {
         let mut inner = self.0.write().unwrap();
-        inner.closed = true;
-        if let Some(waker) = inner.waker.take() {
-            waker.wake();
-        }
+        inner.writer_closed = true;
+        inner.wake();
+    }
+
+    fn close_reader(&self) {
+        let mut inner = self.0.write().unwrap();
+        inner.reader_closed = true;
+        inner.wake();
     }
 
     /// read any available bytes
@@ -222,7 +265,8 @@ impl Debug for CloseableCursor {
                 "data",
                 &std::str::from_utf8(&inner.data).unwrap_or("not utf8"),
             )
-            .field("closed", &inner.closed)
+            .field("writer_closed", &inner.writer_closed)
+            .field("reader_closed", &inner.reader_closed)
             .field("cursor", &inner.cursor)
             .finish()
     }
@@ -251,7 +295,7 @@ impl AsyncRead for &CloseableCursor {
                 .copy_from_slice(&inner.data[inner.cursor..inner.cursor + bytes_to_copy]);
             inner.cursor += bytes_to_copy;
             Poll::Ready(Ok(bytes_to_copy))
-        } else if inner.closed {
+        } else if inner.writer_closed || inner.reader_closed {
             Poll::Ready(Ok(0))
         } else {
             inner.waker = Some(cx.waker().clone());
@@ -266,16 +310,7 @@ impl AsyncWrite for &CloseableCursor {
         _cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let mut inner = self.0.write().unwrap();
-        if inner.closed {
-            Poll::Ready(Ok(0))
-        } else {
-            inner.data.extend_from_slice(buf);
-            if let Some(waker) = inner.waker.take() {
-                waker.wake();
-            }
-            Poll::Ready(Ok(buf.len()))
-        }
+        Poll::Ready(self.0.write().unwrap().write(buf))
     }
 
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -300,16 +335,7 @@ impl io::Write for CloseableCursor {
 
 impl io::Write for &CloseableCursor {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut inner = self.0.write().unwrap();
-        if inner.closed {
-            Ok(0)
-        } else {
-            inner.data.extend_from_slice(buf);
-            if let Some(waker) = inner.waker.take() {
-                waker.wake();
-            }
-            Ok(buf.len())
-        }
+        self.0.write().unwrap().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
