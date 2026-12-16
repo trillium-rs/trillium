@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.3] - 2026-12-16
+
+### Fixed
+
+- `TestServer` requests with a small body intermittently failed with a `WriteZero` error when the
+  handler responded without reading the request body. These now reliably receive the response.
+
+### Changed
+
+- Writing to a `TestTransport` whose peer has been dropped, closed, or shut down for reading no
+  longer fails immediately. The first 64 KiB written after that are accepted and discarded; writes
+  beyond that fail with `BrokenPipe`.
+- Writing to a `TestTransport` after closing or shutting down its own write side fails with
+  `BrokenPipe`. Previously the write reported zero bytes written.
+
 ## [0.10.2] - 2026-08-24
 
 ### Fixed
