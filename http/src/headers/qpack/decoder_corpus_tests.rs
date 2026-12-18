@@ -260,7 +260,7 @@ fn qif_is_malformed(group: &qif::QifGroup) -> bool {
 fn qpack_interop_corpus() {
     let _ = env_logger::try_init();
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/qifs");
-    if !base.exists() {
+    if !base.join("qifs").exists() {
         eprintln!("qifs submodule not checked out, skipping QPACK corpus test");
         return;
     }
