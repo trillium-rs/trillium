@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now ended once.
 - An HTTP/2 client that dropped an upgraded stream without closing it kept that stream's state
   until the connection closed. The stream is now ended and canceled when it is dropped.
+- An HTTP/2 server lost a request's trailers if the stream closed before the handler read them:
+  when the client reset the stream after sending its whole request, or when an upgrade handler
+  finished writing before it finished reading. The body still read back complete. Trailers are now
+  available whenever the request was received in full.
 
 ## [1.8.2] - 2026-11-10
 

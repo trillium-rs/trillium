@@ -1,10 +1,11 @@
 use super::{Chunked, End, PartialChunkSize, Raw, ReceivedBody, ReceivedBodyState};
-use crate::{Error, ProtocolSession, copy};
+use crate::{Error, Headers, ProtocolSession, copy};
 use Poll::{Pending, Ready};
 use futures_lite::{AsyncRead, AsyncWrite, ready};
 use std::{
     borrow::Cow,
     io::{self, ErrorKind},
+    mem,
     pin::Pin,
     task::{Context, Poll},
 };
@@ -91,6 +92,18 @@ where
         let copy_loops_per_yield = self.copy_loops_per_yield;
         copy(self, futures_lite::io::sink(), copy_loops_per_yield).await
     }
+
+    /// The trailers the HTTP/2 driver received for this body, the first time this is called at
+    /// end-of-stream. They are stashed before the stream reports EOF, so there is nothing to wait
+    /// for.
+    fn take_h2_trailers(&mut self) -> Option<Headers> {
+        if let Some(h2_stream) = self.h2_stream.take() {
+            return h2_stream.take_trailers();
+        }
+        let (h2_connection, stream_id) =
+            mem::replace(&mut self.protocol_session, ProtocolSession::Http1).as_h2()?;
+        h2_connection.take_trailers(stream_id)
+    }
 }
 
 impl<Transport> AsyncRead for ReceivedBody<'_, Transport>
@@ -159,14 +172,8 @@ where
                     *self.h3_trailer_future = None;
                 }
 
-                // h2 trailers are stashed on the per-stream `StreamState` before EOF, so
-                // they're already present at `End` — no boxed future needed. Replacing
-                // the session with `Http1` makes subsequent `End` re-entries idempotent.
                 if bytes == 0
-                    && let Some((h2_connection, stream_id)) =
-                        std::mem::replace(&mut self.protocol_session, ProtocolSession::Http1)
-                            .as_h2()
-                    && let Some(trailers) = h2_connection.take_trailers(stream_id)
+                    && let Some(trailers) = self.take_h2_trailers()
                 {
                     *self.trailers = Some(trailers);
                 }

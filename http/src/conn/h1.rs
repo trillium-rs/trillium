@@ -233,6 +233,7 @@ where
         )
         .with_trailers(&mut self.inner.request_trailers)
         .with_protocol_session(self.inner.protocol_session.clone())
+        .with_h2_stream(self.inner.h2_stream.clone())
     }
 
     pub(crate) async fn head(
@@ -540,6 +541,7 @@ impl ConnInner {
             authority: None,
             scheme: None,
             protocol_session: ProtocolSession::Http1,
+            h2_stream: None,
             protocol: None,
             request_trailers: None,
             upgrade: false,
@@ -574,6 +576,7 @@ impl ConnInner {
             secure,
             peer_ip,
             protocol_session,
+            h2_stream,
             protocol,
             request_trailers,
             upgrade,
@@ -599,6 +602,7 @@ impl ConnInner {
         *secure = false;
         *peer_ip = None;
         *protocol_session = ProtocolSession::Http1;
+        *h2_stream = None;
         *protocol = None;
         *request_trailers = None;
         *upgrade = false;

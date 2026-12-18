@@ -17,7 +17,7 @@
 use crate::{
     Conn, KnownHeaderName, Priority, Status,
     h2::{
-        H2Error, H2ErrorCode,
+        H2Error, H2ErrorCode, H2Stream,
         acceptor::{
             Action, CloseOutcome, ClosedReason, H2Driver, Role, StreamEntry, frame_slice,
             inflow::Inflow,
@@ -484,11 +484,13 @@ where
         );
         self.last_peer_stream_id = stream_id;
 
+        let stream = H2Stream::new(Arc::clone(&state));
         let transport = H2Transport::new(self.connection.clone(), stream_id, state, Role::Server);
         let start_time = *self.burst_start.get_or_insert_with(Instant::now);
         match Conn::new_h2(
             self.connection.clone(),
             stream_id,
+            stream,
             field_section,
             transport,
             start_time,

@@ -3,7 +3,7 @@ use crate::{
     KnownHeaderName::Host,
     Method, ProtocolSession, ReceivedBody, Status, Swansong, TypeSet, Version,
     after_send::{AfterSend, SendStatus},
-    h2::H2Connection,
+    h2::{H2Connection, H2Stream},
     h3::H3Connection,
     http_context::ConnectionContext,
     liveness::{CancelOnDisconnect, LivenessFut, PeerGone},
@@ -141,6 +141,11 @@ pub(crate) struct ConnInner {
     /// h1 / synthetic conns.
     pub(crate) protocol_session: ProtocolSession,
 
+    /// The HTTP/2 stream this request arrived on. Reaches the request's trailers even after the
+    /// driver has forgotten the stream, which `protocol_session`'s stream id can't.
+    #[field = false]
+    pub(crate) h2_stream: Option<H2Stream>,
+
     /// the `:protocol` pseudo-header (extended CONNECT)
     #[field(set, get, into)]
     pub(crate) protocol: Option<Cow<'static, str>>,
@@ -184,6 +189,7 @@ impl<Transport> Debug for Conn<Transport> {
             .field("scheme", &self.inner.scheme)
             .field("protocol", &self.inner.protocol)
             .field("protocol_session", &self.inner.protocol_session)
+            .field("h2_stream", &format_args!(".."))
             .field("request_trailers", &self.inner.request_trailers)
             .field("upgrade", &self.inner.upgrade)
             .field("peer_gone", &format_args!(".."))

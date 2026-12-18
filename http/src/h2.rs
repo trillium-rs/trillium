@@ -11,6 +11,7 @@ mod frame;
 mod initiator;
 mod role;
 mod settings;
+mod stream;
 mod stream_state;
 mod transport;
 
@@ -28,6 +29,7 @@ pub use initiator::H2Initiator;
 pub use settings::H2Settings;
 #[cfg(not(feature = "unstable"))]
 pub(crate) use settings::H2Settings;
+pub(crate) use stream::H2Stream;
 pub use transport::H2Transport;
 
 /// An error that may occur during HTTP/2 stream or connection processing.

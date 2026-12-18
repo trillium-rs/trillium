@@ -1,7 +1,7 @@
 use crate::{
     Buffer, Headers, HttpContext, Method, PeerGone, ProtocolSession, ReceivedBody, Status, TypeSet,
     Version,
-    h2::H2Connection,
+    h2::{H2Connection, H2Stream},
     h3::H3Connection,
     received_body::{H3TrailerFuture, ReceivedBodyState},
 };
@@ -112,6 +112,11 @@ pub(crate) struct UpgradeInner {
     /// where applicable; `Http1` for upgrades from h1 or synthetic conns.
     #[field = false]
     pub(crate) protocol_session: ProtocolSession,
+
+    /// The HTTP/2 stream this upgrade rides on. Reaches the peer's trailers even after the driver
+    /// has forgotten the stream, which `protocol_session`'s stream id can't.
+    #[field = false]
+    pub(crate) h2_stream: Option<H2Stream>,
 
     /// the :protocol http/3 pseudo-header
     pub(crate) protocol: Option<Cow<'static, str>>,
@@ -350,6 +355,7 @@ where
             content_length_in,
             context,
             protocol_session,
+            h2_stream,
             received_trailers,
             h3_trailer_decode_in,
             h3_trailer_payload_in,
@@ -369,6 +375,7 @@ where
         )
         .with_trailers(received_trailers)
         .with_protocol_session(protocol_session)
+        .with_h2_stream(h2_stream.clone())
         .with_h3_trailer_future(h3_trailer_decode_in)
         .with_h3_trailer_payload_buffer(h3_trailer_payload_in);
 
