@@ -11,10 +11,10 @@ async fn init_leaves_each_handler_boxed_once() {
 
     trillium_testing::init(&mut router).await;
 
-    assert_eq!(router.routefinder.0.iter().count(), 3);
-    for (spec, (_, handler)) in router.routefinder.0.iter() {
+    assert_eq!(router.routes.iter().count(), 3);
+    for (spec, route) in router.routes.iter() {
         assert!(
-            handler.downcast_ref::<BoxedHandler>().is_none(),
+            route.handler.downcast_ref::<BoxedHandler>().is_none(),
             "the handler for {spec} is a BoxedHandler inside a BoxedHandler"
         );
     }

@@ -81,6 +81,8 @@ pub use router_ref::RouterRef;
 mod router_conn_ext;
 pub use router_conn_ext::RouterConnExt;
 
+mod state;
+
 /// The routes macro represents an experimental macro for defining
 /// routers.
 ///
@@ -127,6 +129,3 @@ macro_rules! routes {
 pub fn router() -> Router {
     Router::new()
 }
-
-pub(crate) struct CapturesNewType<'a, 'b>(routefinder::Captures<'a, 'b>);
-pub(crate) struct RouteSpecNewType(routefinder::RouteSpec);

@@ -1,21 +1,28 @@
 use crate::RouterRef;
-use method_routefinder::MethodRoutefinder;
-use method_selection::MethodSelection;
-use routefinder::{Match, RouteSpec};
-use std::fmt::{self, Debug, Formatter};
-use trillium::{BoxedHandler, Handler, Method};
+use routefinder::RouteSpec;
+use routes::{Route, Routes};
+use std::{
+    fmt::{self, Debug, Formatter},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use trillium::{Handler, Method};
 
 mod handler;
-mod method_routefinder;
 mod method_selection;
+mod routes;
 #[cfg(test)]
 mod tests;
+
+static NEXT_ROUTER_ID: AtomicUsize = AtomicUsize::new(0);
 
 /// # The Router handler
 ///
 /// See crate level docs for more, as this is the primary type in this crate.
 pub struct Router {
-    routefinder: MethodRoutefinder,
+    routes: Routes,
+    /// Tells this router's recorded match apart from those of the other routers a conn passes
+    /// through.
+    id: usize,
     handle_options: bool,
     handle_method_not_allowed: bool,
 }
@@ -23,7 +30,8 @@ pub struct Router {
 impl Default for Router {
     fn default() -> Self {
         Self {
-            routefinder: MethodRoutefinder::default(),
+            routes: Routes::default(),
+            id: NEXT_ROUTER_ID.fetch_add(1, Ordering::Relaxed),
             handle_options: true,
             handle_method_not_allowed: false,
         }
@@ -209,14 +217,6 @@ impl Router {
         router
     }
 
-    fn best_match<'a, 'b>(
-        &'a self,
-        method: Method,
-        path: &'b str,
-    ) -> Option<Match<'a, 'b, (MethodSelection, BoxedHandler)>> {
-        self.routefinder.best_match(method, path)
-    }
-
     /// Registers a handler for a method other than get, put, post, patch, or delete.
     ///
     /// ```
@@ -259,7 +259,7 @@ impl Router {
         R: TryInto<RouteSpec>,
         R::Error: Debug,
     {
-        self.routefinder.add(method, path, handler);
+        self.routes.add(method, path, handler);
     }
 
     pub(crate) fn add_any<R>(&mut self, methods: &[Method], path: R, handler: impl Handler)
@@ -267,7 +267,7 @@ impl Router {
         R: TryInto<RouteSpec>,
         R::Error: Debug,
     {
-        self.routefinder.add(methods, path, handler)
+        self.routes.add(methods, path, handler)
     }
 
     pub(crate) fn add_all<R>(&mut self, path: R, handler: impl Handler)
@@ -275,7 +275,7 @@ impl Router {
         R: TryInto<RouteSpec>,
         R::Error: Debug,
     {
-        self.routefinder.add((), path, handler);
+        self.routes.add((), path, handler);
     }
 
     /// Appends the handler to all (get, post, put, delete, and patch) methods.
@@ -384,8 +384,14 @@ impl Debug for Router {
         f.write_str("Router ")?;
         let mut set = f.debug_set();
 
-        for (route, (methods, handler)) in &self.routefinder.0 {
-            set.entry(&format_args!("{} {} -> {}", methods, route, handler.name()));
+        for (
+            spec,
+            Route {
+                methods, handler, ..
+            },
+        ) in self.routes.iter()
+        {
+            set.entry(&format_args!("{} {} -> {}", methods, spec, handler.name()));
         }
         set.finish()
     }

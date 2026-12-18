@@ -1,47 +1,46 @@
 use super::Router;
-use crate::{CapturesNewType, RouteSpecNewType};
-use std::{borrow::Cow, mem};
+use crate::state::{RouteMatch, RouterState};
+use routefinder::Captures;
+use std::borrow::Cow;
 use trillium::{Conn, Handler, Info, KnownHeaderName, Method, Upgrade};
 
 impl Handler for Router {
     async fn run(&self, mut conn: Conn) -> Conn {
         let method = conn.method();
-        let original_captures = conn.take_state();
         let path = conn.path();
-        let mut has_path = false;
 
-        if let Some(m) = self.best_match(conn.method(), path) {
-            let mut captures = m.captures().into_owned();
+        if let Some(m) = self.routes.best_match(method, path) {
+            let index = *m.handler();
+            let route = &self.routes[index];
+            let captures = if route.has_captures {
+                m.captures().into_owned()
+            } else {
+                Captures::default()
+            };
+            let wildcard = captures.wildcard().map(String::from);
+            log::debug!("running {}: {}", m.route(), route.handler.name());
 
-            let route = m.route().clone();
-
-            if let Some(CapturesNewType(mut original_captures)) = original_captures {
-                original_captures.append(captures);
-                captures = original_captures;
+            let source = route.source.clone();
+            let route_match = RouteMatch::new(self.id, index, wildcard.clone());
+            match conn.state_mut::<RouterState>() {
+                Some(state) => state.push(captures, source, route_match),
+                None => {
+                    conn.insert_state(RouterState::new(captures, source, route_match));
+                }
             }
 
-            log::debug!("running {}: {}", m.route(), m.1.name());
-            let mut new_conn = m
-                .handler()
-                .1
-                .run({
-                    if let Some(wildcard) = captures.wildcard() {
-                        conn.push_path(String::from(wildcard));
-                        has_path = true;
-                    }
-
-                    conn.with_state(CapturesNewType(captures))
-                        .with_state(RouteSpecNewType(route))
-                })
-                .await;
-
+            let has_path = wildcard.is_some();
+            if let Some(wildcard) = wildcard {
+                conn.push_path(wildcard);
+            }
+            let mut conn = route.handler.run(conn).await;
             if has_path {
-                new_conn.pop_path();
+                conn.pop_path();
             }
-            new_conn
+            conn
         } else if method == Method::Options && self.handle_options {
             let allow = self
-                .routefinder
+                .routes
                 .methods_matching(path)
                 .iter()
                 .map(|m| m.as_ref())
@@ -53,7 +52,7 @@ impl Handler for Router {
                 .halt()
         } else if let Some(allow) = self
             .handle_method_not_allowed
-            .then(|| self.routefinder.methods_matching(path))
+            .then(|| self.routes.methods_matching(path))
             .filter(|methods| !methods.is_empty())
             .map(|methods| {
                 methods
@@ -74,15 +73,29 @@ impl Handler for Router {
     }
 
     async fn before_send(&self, mut conn: Conn) -> Conn {
-        let Some((handler, wildcard)) = self
-            .best_match(conn.method(), conn.path())
-            .map(|m| (&m.handler().1, m.captures().wildcard().map(String::from)))
-        else {
-            return conn;
+        let recorded = conn
+            .state_mut::<RouterState>()
+            .and_then(|state| state.take_route_match(self.id))
+            .and_then(|(index, wildcard)| Some((&self.routes.get(index)?.handler, wildcard)));
+
+        let (handler, wildcard) = match recorded {
+            Some(recorded) => recorded,
+            // `run` recorded no match: it found none, or was never called because an earlier
+            // handler halted the conn
+            None => {
+                let Some(m) = self.routes.best_match(conn.method(), conn.path()) else {
+                    return conn;
+                };
+                (
+                    &self.routes[*m.handler()].handler,
+                    m.captures().wildcard().map(String::from),
+                )
+            }
         };
 
-        // Mirror `run`'s path push so a nested router's `before_send` re-matches against the
-        // same path form its routes are registered in.
+        // Mirror `run`'s path push, so a nested handler's `before_send` sees the path it saw in
+        // `run`, and a nested router that has to match again does so against the path form its
+        // routes are registered in.
         if let Some(wildcard) = wildcard {
             conn.push_path(wildcard);
             let mut conn = handler.before_send(conn).await;
@@ -94,27 +107,32 @@ impl Handler for Router {
     }
 
     fn has_upgrade(&self, upgrade: &Upgrade) -> bool {
-        let Some(m) = self.best_match(upgrade.method(), upgrade.path()) else {
+        let Some(m) = self.routes.best_match(upgrade.method(), upgrade.path()) else {
             return false;
         };
+        let handler = &self.routes[*m.handler()].handler;
 
         match m.captures().wildcard() {
             Some(wildcard) => {
                 upgrade.push_path(String::from(wildcard));
-                let has_upgrade = m.1.has_upgrade(upgrade);
+                let has_upgrade = handler.has_upgrade(upgrade);
                 upgrade.pop_path();
                 has_upgrade
             }
-            None => m.1.has_upgrade(upgrade),
+            None => handler.has_upgrade(upgrade),
         }
     }
 
     async fn upgrade(&self, upgrade: Upgrade) {
         let (handler, wildcard) = {
             let m = self
+                .routes
                 .best_match(upgrade.method(), upgrade.path())
                 .expect("upgrade called without has_upgrade");
-            (&m.handler().1, m.captures().wildcard().map(String::from))
+            (
+                &self.routes[*m.handler()].handler,
+                m.captures().wildcard().map(String::from),
+            )
         };
 
         if let Some(wildcard) = wildcard {
@@ -129,20 +147,8 @@ impl Handler for Router {
     }
 
     async fn init(&mut self, info: &mut Info) {
-        // This code is not what a reader would expect, so here's a
-        // brief explanation:
-        //
-        // Mutable map iterators are not Send, and because we need to hold that data across await
-        // boundaries in a Send future, we cannot mutate in place.
-        //
-        // However, because this is only called once at app boot, and because we have &mut self, it
-        // is safe to move the router contents into this future and then replace it, and the
-        // performance impacts of doing so are unimportant as it is part of app boot.
-        let routefinder = mem::take(&mut self.routefinder);
-        for (route, (methods, mut handler)) in routefinder.0 {
-            handler.init(info).await;
-            // `MethodRoutefinder::add` boxes its handler, and this one is already boxed
-            let Ok(()) = self.routefinder.0.add(route, (methods, handler));
+        for index in self.routes.indexes() {
+            self.routes.handler_mut(index).init(info).await;
         }
     }
 }

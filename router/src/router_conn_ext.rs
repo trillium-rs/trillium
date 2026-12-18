@@ -1,4 +1,4 @@
-use crate::{CapturesNewType, RouteSpecNewType};
+use crate::state::RouterState;
 use trillium::Conn;
 
 /// Extends trillium::Conn with accessors for router params.
@@ -79,14 +79,17 @@ pub trait RouterConnExt {
 
 impl RouterConnExt for Conn {
     fn param<'a>(&'a self, param: &str) -> Option<&'a str> {
-        self.state().and_then(|CapturesNewType(p)| p.get(param))
+        self.state::<RouterState>()
+            .and_then(|state| state.captures.get(param))
     }
 
     fn wildcard(&self) -> Option<&str> {
-        self.state().and_then(|CapturesNewType(p)| p.wildcard())
+        self.state::<RouterState>()
+            .and_then(|state| state.captures.wildcard())
     }
 
     fn route(&self) -> Option<&str> {
-        self.state().and_then(|RouteSpecNewType(r)| r.source())
+        self.state::<RouterState>()
+            .and_then(|state| state.route.as_deref())
     }
 }
