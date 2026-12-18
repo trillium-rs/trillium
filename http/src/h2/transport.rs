@@ -409,6 +409,9 @@ impl StreamState {
     /// Enqueue the `END_STREAM` terminator unless one (or a reset) is already queued or the send
     /// half is already closed. Idempotent — safe to call from repeated `poll_close` / Drop. The
     /// caller signals the driver.
+    ///
+    /// Neither check can see a terminator the driver has picked up but not yet framed, so a repeat
+    /// in that window is queued anyway. The send pump discards it.
     pub(super) fn request_close(&self) {
         if self.lifecycle_lock().send_closed() {
             return;

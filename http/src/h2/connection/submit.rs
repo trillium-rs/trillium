@@ -160,7 +160,7 @@ impl H2Connection {
             .ok_or(io::ErrorKind::NotConnected)?;
         // Enqueue trailing HEADERS as the terminator (it carries `END_STREAM`). The send pump
         // drains the streaming ring first, then frames these. Best-effort: if the send half is
-        // already closed the part is harmlessly ignored, so we don't gate on state here.
+        // already closed the send pump discards the part, so we don't gate on state here.
         stream.stage([OutboundPart::Trailers(trailers)]);
         stream.send.outbound_write_waker.wake();
         self.signal_driver(stream_id, &stream);

@@ -24,6 +24,7 @@ mod lifecycle;
 mod priority;
 mod read_ahead;
 mod recv_headers;
+mod repeated_close;
 mod send;
 mod shutdown;
 mod signals;
