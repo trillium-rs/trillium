@@ -15,7 +15,7 @@ use super::{ClosedReason, DriverState, H2Driver, Role};
 use crate::{
     h2::{
         H2Body, H2ErrorCode, frame,
-        stream_state::StreamEvent,
+        stream_state::{Settlement, StreamEvent},
         transport::{OutboundPart, StreamState},
     },
     headers::hpack::{FieldSection, PseudoHeaders},
@@ -389,10 +389,9 @@ where
 
             let send_open = !self.lifecycle_send_closed(stream_id);
 
-            // Once our `END_STREAM` is framed, only a reset may follow it. Anything else still
-            // staged asks to end a stream that has already ended. A handler that closes its
-            // transport and then drops it asks twice, and the second request can't be recognized
-            // as a repeat while the driver holds the first, picked up but not yet framed.
+            // Only a reset may follow our `END_STREAM`. A second close, or trailers after a close,
+            // can still be staged: the handler can't see a terminator the driver has picked up
+            // but not yet framed.
             let front_is_stale = cursor
                 .parts
                 .front()
@@ -749,29 +748,61 @@ where
 
     /// Send pump's success-path completion: the terminator has been framed and the lifecycle
     /// transitioned (the terminator's event was fed before this call). Resolves the conn task's
-    /// `SubmitSend`, then — if the stream is now fully `Closed` — tears it down: the server
-    /// removes it; the client keeps the entry in the map for post-EOF trailer access and
-    /// removes it on transport drop. If the recv half is still open (`HalfClosedLocal`) the
-    /// stream lingers until the peer's `END_STREAM` lands via [`route_data`][super::recv].
+    /// `SubmitSend`, then settles the stream.
     pub(super) fn finalize_send(&mut self, stream_id: u32) {
         self.resolve_submit_send(stream_id, Ok(()));
-        self.close_if_both_done(stream_id);
+        self.settle(stream_id);
     }
 
-    /// Close and tear down the stream if both halves are done (`lifecycle.is_closed()`). Server
-    /// removes the entry; client keeps it (for trailer access) and signals close. No-op
-    /// otherwise. Called from both the send terminator path and the recv `END_STREAM` path.
-    pub(super) fn close_if_both_done(&mut self, stream_id: u32) {
-        let closed = self
-            .streams
-            .get(&stream_id)
-            .is_some_and(|e| e.shared.lifecycle_lock().is_closed());
-        if !closed {
+    /// Do what the stream is now owed, as [`StreamLifecycle::settlement`] decides it. Called
+    /// wherever an input to that decision changes: our terminator framed, the peer's `END_STREAM`
+    /// received, the application letting go.
+    ///
+    /// [`StreamLifecycle::settlement`]: crate::h2::stream_state::StreamLifecycle::settlement
+    pub(super) fn settle(&mut self, stream_id: u32) {
+        let Some(entry) = self.streams.get_mut(&stream_id) else {
             return;
-        }
-        match self.role {
-            Role::Server => self.complete_and_remove_stream(stream_id, Ok(())),
-            Role::Client => self.signal_close(stream_id, Ok(())),
+        };
+        let handed_off = entry.shared.send.submit_resolved.load(Ordering::Acquire);
+        let settlement =
+            entry
+                .shared
+                .lifecycle_lock()
+                .settlement(self.role, entry.released, handed_off);
+        match settlement {
+            Settlement::Wait => {}
+
+            Settlement::EndStream => {
+                if !self.sending_streams.contains(&stream_id) {
+                    self.sending_streams.push(stream_id);
+                }
+                let cursor = entry.send.get_or_insert_with(SendCursor::default);
+                // The application may have asked to end the stream itself before letting go.
+                if !cursor.parts.iter().any(OutboundPart::is_terminal) {
+                    cursor.stage_part(OutboundPart::Close);
+                }
+            }
+
+            Settlement::Reset(code) => {
+                // A reset the application asked for by name is about to be framed with its own
+                // code.
+                let reset_staged = entry
+                    .send
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.parts.front(), Some(OutboundPart::Reset(_))));
+                if !reset_staged {
+                    log::debug!("h2 stream {stream_id}: released; RST_STREAM({code:?})");
+                    self.queue_rst_stream(stream_id, code);
+                    self.complete_and_remove_stream(
+                        stream_id,
+                        Err(io::Error::other(format!("stream released: {code:?}"))),
+                    );
+                }
+            }
+
+            Settlement::Finish => self.signal_close(stream_id, Ok(())),
+
+            Settlement::Remove => self.complete_and_remove_stream(stream_id, Ok(())),
         }
     }
 
