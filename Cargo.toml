@@ -49,7 +49,6 @@ exclude = ["controllers", "fuzz"]
 
 [workspace.dependencies]
 trillium = { version = "1", path = "trillium" }
-trillium-api = { version = "0.3", path = "api" }
 trillium-askama = { version = "0.5", path = "askama" }
 trillium-async-std = { version = "0.6", path = "async-std" }
 trillium-aws-lambda = { version = "0.4", path = "aws-lambda" }
@@ -65,16 +64,12 @@ trillium-logger = { version = "0.5", path = "logger" }
 trillium-logger-macros = { version = "0.1", path = "logger-macros" }
 trillium-macros = { version = "0.2", path = "macros" }
 trillium-method-override = { version = "0.3", path = "method-override" }
-trillium-native-tls = { version = "0.6", path = "native-tls" }
-trillium-openssl = { version = "0.2", path = "openssl" }
 trillium-proxy = { version = "0.8", path = "proxy" }
-trillium-quinn = { version = "0.1", path = "quinn" }
 trillium-router = { version = "0.6", path = "router" }
 trillium-rustls = { version = "0.11", path = "rustls" }
 trillium-server-common = { version = "0.7", path = "server-common" }
 trillium-sessions = { version = "0.6", path = "sessions" }
 trillium-smol = { version = "0.7", path = "smol" }
-trillium-static = { version = "0.6", path = "static" }
 trillium-static-compiled = { version = "0.7", path = "static-compiled" }
 trillium-static-compiled-macros = { version = "0.3", path = "static-compiled-macros" }
 trillium-testing = { version = "0.10", path = "testing" }
