@@ -505,10 +505,9 @@ fn peer_rst_clears_closing_drain_gate() {
 /// local act alone.
 ///
 /// Here the handler drops an in-flight (recv-open, no response submitted) stream while the
-/// driver is `Closing`. `H2Transport::drop` calls `request_reset(Cancel)`, which clears the
-/// send queue and stages a preempting `Reset`; the send pump must frame it (RST on the wire,
-/// so the peer learns) and remove the stream, letting `Closing → Drained` fire — all without
-/// the peer sending anything.
+/// driver is `Closing`. `H2Transport::drop` tells the driver the stream was let go; the driver
+/// must reset it (RST on the wire, so the peer learns) and remove the stream, letting
+/// `Closing → Drained` fire — all without the peer sending anything.
 #[test]
 fn handler_drop_during_closing_resets_and_drains_without_peer_frame() {
     let mut fx = DriverFixture::new_server();
@@ -529,7 +528,7 @@ fn handler_drop_during_closing_resets_and_drains_without_peer_frame() {
     );
     let _ = fx.next_outbound_bytes();
 
-    // Handler gives up: dropping the Conn tears down the H2Transport → request_reset(Cancel).
+    // Handler gives up: dropping the Conn tears down the H2Transport → RST_STREAM(Cancel).
     // No peer frame follows.
     drop(conn);
     let _ = fx.tick();

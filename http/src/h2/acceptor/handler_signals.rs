@@ -25,8 +25,8 @@ where
     /// - **Outbound parts** (`send.queue`): drained into the stream's driver-private
     ///   [`SendCursor`]; the send pump frames them. (`Reset` rides the queue too — it's framed by
     ///   the pump, not picked up here.)
-    /// - **Application release** (`send.transport_dropped`): the handler dropped a wire-closed
-    ///   stream it was still holding for trailer access; remove it from both maps.
+    /// - **Application release** (`send.transport_dropped`): the application let go of the stream;
+    ///   the driver settles what it is still owed (see [`H2Driver::settle`]).
     /// - **PING outbound queue** (connection-level, not per-stream): drain and queue any pending
     ///   PING frames.
     pub(super) fn service_handler_signals(&mut self) {
@@ -56,6 +56,10 @@ where
             // Clear before reading the mailbox, so a signal racing this pass either lands in what
             // we read or queues the stream again.
             entry.shared.needs_servicing.swap(false, Ordering::AcqRel);
+
+            // Read before the queue is drained below, so that everything the application staged
+            // before letting go is in the cursor by the time the release is acted on.
+            let let_go = entry.shared.send.transport_dropped.load(Ordering::Acquire);
 
             // Lazy two-tier promotion: once the handler signals it intends to read the body, grow
             // the stream window from the advertised initial to the read-target in one immediate
@@ -101,8 +105,8 @@ where
                 }
             }
 
-            // Application released a wire-closed-but-held stream.
-            if entry.shared.send.transport_dropped.load(Ordering::Acquire) {
+            if let_go {
+                entry.released = true;
                 releases.push(id);
             }
         }
@@ -114,8 +118,8 @@ where
         }
         self.release_connection_window(i64::try_from(connection_credit).unwrap_or(i64::MAX));
         for stream_id in releases {
-            log::trace!("h2 stream {stream_id}: application released held stream — removing");
-            self.remove_from_stream_maps(stream_id);
+            log::trace!("h2 stream {stream_id}: released by the application");
+            self.settle(stream_id);
         }
     }
 

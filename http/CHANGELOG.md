@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- An HTTP/2 server that finishes its response while the client is still sending the request now
+  resets the stream with `NO_ERROR` once the handler is done with it. That asks the client to stop
+  sending and leaves the response it received intact. The stream used to be reset with `CANCEL`,
+  which a client can take as a failed request, or, for an upgraded stream dropped at the wrong
+  moment, left open until the client finished.
+
+### Fixed
+
+- Closing an upgraded HTTP/2 stream twice, or closing it and then dropping it, could end the
+  stream twice while the peer was still sending. A strict peer treats the second end-of-stream
+  frame as a protocol error, and a debug build panicked and dropped the connection. The stream is
+  now ended once.
+- An HTTP/2 client that dropped an upgraded stream without closing it kept that stream's state
+  until the connection closed. The stream is now ended and canceled when it is dropped.
+
 ## [1.8.2] - 2026-11-10
 
 ### Changed

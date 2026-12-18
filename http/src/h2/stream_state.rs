@@ -15,7 +15,7 @@
 //! Design notes and the decisions behind the lenient error categories live in
 //! `internal/h2-stream-state-redesign.md`.
 
-use super::H2ErrorCode;
+use super::{H2ErrorCode, role::Role};
 
 /// Position of a single h2 stream in the RFC 9113 §5.1 lifecycle.
 ///
@@ -69,6 +69,22 @@ pub(super) enum StreamEvent {
     SendReset(H2ErrorCode),
     /// The peer sent `RST_STREAM`.
     RecvReset(H2ErrorCode),
+}
+
+/// What the driver still has to do for a stream. See [`StreamLifecycle::settlement`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settlement {
+    /// Nothing yet.
+    Wait,
+    /// End our half with `END_STREAM`.
+    EndStream,
+    /// Reset the stream with this code.
+    Reset(H2ErrorCode),
+    /// Both halves are done and the application still holds the stream: tell it so, and keep the
+    /// stream for it to finish reading.
+    Finish,
+    /// Both halves are done and nothing holds the stream: forget it.
+    Remove,
 }
 
 /// A transition the peer is not permitted to make. The driver turns a [`ErrorLevel::Stream`]
@@ -128,6 +144,41 @@ impl StreamLifecycle {
     /// is closed. Further outbound framing is a local bug.
     pub(super) fn send_closed(self) -> bool {
         matches!(self, Self::HalfClosedLocal | Self::Closed { .. })
+    }
+
+    /// What the driver owes a stream in this state.
+    ///
+    /// The driver asks whenever an input changes, and does what the answer says. That keeps every
+    /// decision about ending a stream with the one task that knows the stream's state exactly.
+    ///
+    /// `released` is whether the application has let go of the stream. `handed_off` is whether the
+    /// stream was handed to the application as a tunnel: what it submitted is on the wire, and our
+    /// half was left open for it to write to.
+    pub(super) fn settlement(self, role: Role, released: bool, handed_off: bool) -> Settlement {
+        match (self, role) {
+            // A server is done with a finished stream. A client's application may still be reading
+            // the end of the response.
+            (Self::Closed { .. }, Role::Server) => Settlement::Remove,
+            (Self::Closed { .. }, Role::Client) if released => Settlement::Remove,
+            (Self::Closed { .. }, Role::Client) => Settlement::Finish,
+
+            _ if !released => Settlement::Wait,
+
+            // Our half is open and nothing will write to it again. A tunnel ends cleanly. Anything
+            // else was abandoned before its message was sent.
+            (Self::Idle | Self::Open | Self::HalfClosedRemote, _) if handed_off => {
+                Settlement::EndStream
+            }
+            (Self::Idle | Self::Open | Self::HalfClosedRemote, _) => {
+                Settlement::Reset(H2ErrorCode::Cancel)
+            }
+
+            // The peer is still sending and nothing will read it. A server that has sent its whole
+            // response asks the client to stop without calling it an error. A client that stops
+            // listening is canceling its request.
+            (Self::HalfClosedLocal, Role::Server) => Settlement::Reset(H2ErrorCode::NoError),
+            (Self::HalfClosedLocal, Role::Client) => Settlement::Reset(H2ErrorCode::Cancel),
+        }
     }
 
     /// Apply one event, transitioning the state in place. Returns `Err` for a peer protocol
@@ -437,5 +488,90 @@ mod tests {
         // We framed END_STREAM (half-closed local) and then try to send more — our desync.
         // Debug builds assert; release would absorb (state unchanged, Ok).
         let _ = step(HalfClosedLocal, SendData { end_stream: false });
+    }
+
+    /// Every combination of state, role, and what the application has done, listed once.
+    /// `None` in a row means the outcome doesn't depend on that input.
+    #[test]
+    fn settlement_covers_every_combination() {
+        use super::Settlement::{self, EndStream as End, Finish, Remove, Reset as ResetWith, Wait};
+        use crate::h2::{
+            H2ErrorCode::{Cancel, NoError},
+            role::Role::{self, Client, Server},
+        };
+
+        const ENDED: StreamLifecycle = Closed { reason: EndStream };
+        const RESET: StreamLifecycle = Closed {
+            reason: Reset(Cancel),
+        };
+
+        type Row = (
+            StreamLifecycle,
+            Role,
+            Option<bool>,
+            Option<bool>,
+            Settlement,
+        );
+        #[rustfmt::skip]
+        let rows: &[Row] = &[
+            // state            role    released     handed_off   owed
+            // A finished stream: a server forgets it; a client keeps it while it is held.
+            (ENDED,             Server, None,        None,        Remove),
+            (RESET,             Server, None,        None,        Remove),
+            (ENDED,             Client, Some(false), None,        Finish),
+            (RESET,             Client, Some(false), None,        Finish),
+            (ENDED,             Client, Some(true),  None,        Remove),
+            (RESET,             Client, Some(true),  None,        Remove),
+
+            // A live stream the application still holds is left alone.
+            (Idle,              Server, Some(false), None,        Wait),
+            (Open,              Server, Some(false), None,        Wait),
+            (HalfClosedLocal,   Server, Some(false), None,        Wait),
+            (HalfClosedRemote,  Server, Some(false), None,        Wait),
+            (Idle,              Client, Some(false), None,        Wait),
+            (Open,              Client, Some(false), None,        Wait),
+            (HalfClosedLocal,   Client, Some(false), None,        Wait),
+            (HalfClosedRemote,  Client, Some(false), None,        Wait),
+
+            // Let go with our half open: a tunnel ends cleanly, anything else is abandoned.
+            (Idle,              Server, Some(true),  Some(true),  End),
+            (Open,              Server, Some(true),  Some(true),  End),
+            (HalfClosedRemote,  Server, Some(true),  Some(true),  End),
+            (Idle,              Client, Some(true),  Some(true),  End),
+            (Open,              Client, Some(true),  Some(true),  End),
+            (HalfClosedRemote,  Client, Some(true),  Some(true),  End),
+            (Idle,              Server, Some(true),  Some(false), ResetWith(Cancel)),
+            (Open,              Server, Some(true),  Some(false), ResetWith(Cancel)),
+            (HalfClosedRemote,  Server, Some(true),  Some(false), ResetWith(Cancel)),
+            (Idle,              Client, Some(true),  Some(false), ResetWith(Cancel)),
+            (Open,              Client, Some(true),  Some(false), ResetWith(Cancel)),
+            (HalfClosedRemote,  Client, Some(true),  Some(false), ResetWith(Cancel)),
+
+            // Let go with our half done and the peer still sending.
+            (HalfClosedLocal,   Server, Some(true),  None,        ResetWith(NoError)),
+            (HalfClosedLocal,   Client, Some(true),  None,        ResetWith(Cancel)),
+        ];
+
+        let either = |input: Option<bool>| input.map_or(vec![false, true], |value| vec![value]);
+        let mut seen = Vec::new();
+        for &(state, role, released, handed_off, expected) in rows {
+            for released in either(released) {
+                for handed_off in either(handed_off) {
+                    assert_eq!(
+                        state.settlement(role, released, handed_off),
+                        expected,
+                        "{state:?} {role:?} released={released} handed_off={handed_off}"
+                    );
+                    let combination = (state, role, released, handed_off);
+                    assert!(
+                        !seen.contains(&combination),
+                        "listed twice: {combination:?}"
+                    );
+                    seen.push(combination);
+                }
+            }
+        }
+        // Six states, two roles, two values each for `released` and `handed_off`.
+        assert_eq!(seen.len(), 6 * 2 * 2 * 2);
     }
 }

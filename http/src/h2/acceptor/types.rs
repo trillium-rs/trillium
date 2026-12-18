@@ -164,6 +164,10 @@ pub(super) struct StreamEntry {
     /// it — see [`H2Driver::effective_priority`][super::H2Driver::effective_priority]. Always
     /// the default on client-role streams, which carry no scheduling signal of their own.
     pub(super) priority: Priority,
+
+    /// Whether the application has let go of this stream. Set when the driver services that
+    /// signal, by which point it has picked up everything the application staged beforehand.
+    pub(super) released: bool,
 }
 
 impl StreamEntry {
@@ -182,6 +186,7 @@ impl StreamEntry {
             expected_content_length,
             received_body_len: 0,
             priority,
+            released: false,
         }
     }
 }

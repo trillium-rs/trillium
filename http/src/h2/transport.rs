@@ -104,21 +104,12 @@ impl H2Transport {
 }
 
 impl Drop for H2Transport {
-    /// Application-side release / cancel signal, decided from the stream's protocol state plus
-    /// whether a response has been handed off:
-    ///
-    /// - **Already removed from the shared map** — the driver beat us to cleanup; no-op.
-    /// - **`Closed`** (both halves done on the wire; client-role streams linger in the map for
-    ///   post-EOF trailer/response access) — set `SendState::transport_dropped` so the driver GCs
-    ///   the lingering entry.
-    /// - **Send half still open + a response was submitted** (`submit_resolved`) — a bidirectional
-    ///   upgrade tunnel the handler is dropping; enqueue `OutboundPart::Close` for a graceful
-    ///   `END_STREAM`.
-    /// - **Anything else** (`HalfClosedLocal` awaiting the peer, or send-open with no response ever
-    ///   submitted) — abandoning the stream; enqueue `RST_STREAM(Cancel)`.
+    /// Tell the driver the application has let go of this stream. What the stream is still owed
+    /// depends on its protocol state, which only the driver knows exactly, so the driver decides:
+    /// see `StreamLifecycle::settlement`.
     ///
     /// A server stream dropped while its handler panics, with the response unfinished, is a server
-    /// failure rather than a cancellation: it gets a bodyless `500` if no response had been staged,
+    /// failure rather than a release: it gets a bodyless `500` if no response had been staged,
     /// and otherwise `RST_STREAM(INTERNAL_ERROR)`.
     fn drop(&mut self) {
         if !self.connection.streams_lock().contains_key(&self.stream_id) {
@@ -129,10 +120,9 @@ impl Drop for H2Transport {
             return;
         }
 
-        let lifecycle = *self.state.lifecycle_lock();
         // Unwinding drops the panicking handler's conn, and with it this transport.
         let handler_panicked = self.role == Role::Server && std::thread::panicking();
-        if handler_panicked && !lifecycle.send_closed() {
+        if handler_panicked && !self.state.lifecycle_lock().send_closed() {
             if self.state.send.started.load(Ordering::Acquire) {
                 log::error!(
                     "h2 stream {}: handler panicked mid-response — RST_STREAM(INTERNAL_ERROR)",
@@ -152,32 +142,12 @@ impl Drop for H2Transport {
                     OutboundPart::Close,
                 ]);
             }
-        } else if lifecycle.is_closed() {
-            log::trace!(
-                "h2 stream {}: H2Transport dropped on wire-closed stream — releasing",
-                self.stream_id,
-            );
+        } else {
+            log::trace!("h2 stream {}: H2Transport dropped", self.stream_id);
             self.state
                 .send
                 .transport_dropped
                 .store(true, Ordering::Release);
-        } else if !lifecycle.send_closed()
-            && self.state.send.submit_resolved.load(Ordering::Acquire)
-        {
-            // Send half open and a response is on the wire: an upgrade tunnel being dropped.
-            // Graceful close.
-            log::trace!(
-                "h2 stream {}: H2Transport dropped (upgrade tunnel) — scheduling graceful close",
-                self.stream_id,
-            );
-            self.state.request_close();
-        } else {
-            // Send half closed awaiting the peer, or never-responded: abandon the stream.
-            log::debug!(
-                "h2 stream {}: H2Transport dropped mid-stream — RST_STREAM(Cancel)",
-                self.stream_id,
-            );
-            self.state.request_reset(H2ErrorCode::Cancel);
         }
         self.state.send.outbound_write_waker.wake();
         self.connection.signal_driver(self.stream_id, &self.state);
@@ -407,8 +377,8 @@ impl StreamState {
     }
 
     /// Enqueue the `END_STREAM` terminator unless one (or a reset) is already queued or the send
-    /// half is already closed. Idempotent — safe to call from repeated `poll_close` / Drop. The
-    /// caller signals the driver.
+    /// half is already closed. Idempotent — safe to call from repeated `poll_close`. The caller
+    /// signals the driver.
     ///
     /// Neither check can see a terminator the driver has picked up but not yet framed, so a repeat
     /// in that window is queued anyway. The send pump discards it.
@@ -546,9 +516,8 @@ pub(super) struct SendState {
     /// `submit_resolved` is set.
     pub(super) completion_waker: AtomicWaker,
 
-    /// Set by [`H2Transport::Drop`] when the lifecycle is already `Closed` and the application is
-    /// releasing a stream that lingered in the map for post-EOF access (client role). The driver
-    /// picks it up and removes the entry from both maps. Not protocol state — a local
+    /// Set by [`H2Transport::Drop`]: the application has let go of the stream. The driver picks it
+    /// up and settles what the stream is still owed. Not protocol state — a local
     /// resource-ownership fact the lifecycle can't represent.
     pub(super) transport_dropped: AtomicBool,
 

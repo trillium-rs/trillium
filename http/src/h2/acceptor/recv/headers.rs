@@ -372,7 +372,7 @@ where
                 let _ = state.apply_event(StreamEvent::RecvHeaders { end_stream: true });
                 state.recv.response_headers_waker.wake();
                 state.recv.waker.wake();
-                self.close_if_both_done(stream_id);
+                self.settle(stream_id);
             }
             return;
         }
@@ -431,7 +431,7 @@ where
         state.recv.response_headers_waker.wake();
         if end_stream {
             state.recv.waker.wake();
-            self.close_if_both_done(stream_id);
+            self.settle(stream_id);
         }
     }
 
@@ -546,6 +546,6 @@ where
         state.recv.waker.wake();
         // Recv is now closed; if our send half already completed, tear the stream down (server) or
         // signal close keeping it for trailer access (client).
-        self.close_if_both_done(stream_id);
+        self.settle(stream_id);
     }
 }

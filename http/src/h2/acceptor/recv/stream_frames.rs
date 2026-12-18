@@ -216,7 +216,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> H2Driver<T> {
         // completed (lifecycle `HalfClosedLocal`), this transition reached `Closed` and we tear
         // down now; otherwise `finalize_send` closes it when the response completes.
         if end_stream {
-            self.close_if_both_done(stream_id);
+            self.settle(stream_id);
         }
         Ok(())
     }

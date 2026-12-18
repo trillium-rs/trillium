@@ -1,11 +1,9 @@
-//! A handler that ends an upgraded stream and then lets go of it asks for the close twice: once
-//! explicitly (`poll_close`, or trailers) and once from [`H2Transport`]'s `Drop`. The second
-//! request can only be recognized as a repeat while the first is still where the handler can see
-//! it. Once the driver has picked the first one up but not yet framed it, the stream still reads
-//! as open with nothing queued, so the repeat is queued behind it.
+//! A stream ends once, however many times its handler asks. A handler can only recognize a
+//! repeated request while the first is still where it can see it. Once the driver has picked the
+//! first one up but not yet framed it, the stream still reads as open with nothing queued.
 //!
-//! These tests put the handler's second request in exactly that gap by running the driver's
-//! pickup and its send pump as separate steps. `END_STREAM` must reach the wire once.
+//! These tests put the handler's next move in exactly that gap by running the driver's pickup and
+//! its send pump as separate steps.
 
 use super::fixture::*;
 use crate::{
@@ -22,7 +20,7 @@ use std::{
 /// A server fixture with stream 1 upgraded and its response HEADERS already on the wire. The
 /// peer's half is left open, so the server's `END_STREAM` half-closes the stream rather than
 /// finishing it.
-fn open_upgrade() -> (DriverFixture, Conn<H2Transport>) {
+pub(super) fn open_upgrade() -> (DriverFixture, Conn<H2Transport>) {
     let mut fx = DriverFixture::new_server();
     fx.complete_handshake();
     fx.peer_open_stream(1, Method::Post, "/", false);
@@ -124,6 +122,31 @@ fn drop_after_trailers_are_picked_up_frames_one_end_stream() {
         )),
         "the trailers are what ends the stream; got {frames:?}"
     );
+}
+
+#[test]
+fn trailers_after_close_is_picked_up_are_not_sent() {
+    let (mut fx, mut conn) = open_upgrade();
+
+    let waker = noop_waker();
+    let mut cx = Context::from_waker(&waker);
+    assert!(Pin::new(&mut conn.transport).poll_close(&mut cx).is_ready());
+
+    let connection = fx.connection.clone();
+    let frames = frames_with_handler_acting_after_pickup(&mut fx, || {
+        let mut trailers = Headers::new();
+        trailers.insert("grpc-status", "0");
+        connection
+            .submit_trailers(1, trailers)
+            .expect("submit_trailers on a live stream");
+    });
+
+    assert_eq!(
+        end_stream_count(&frames),
+        1,
+        "the stream must end exactly once; got {frames:?}"
+    );
+    drop(conn);
 }
 
 #[test]
