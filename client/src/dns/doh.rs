@@ -47,9 +47,9 @@ impl Doh {
             .with_request_header(KnownHeaderName::Accept, DNS_MESSAGE)
             .with_body(query);
 
-        if let Some(version) = self.http_version {
-            request = request.with_http_version(version);
-        }
+        // Assigned rather than conditionally set: the client's default hint describes the
+        // origins it is used for, not the resolver, so it must not carry over to this request.
+        request.http_version = self.http_version;
 
         let mut conn = request.await.map_err(io::Error::other)?;
         log::debug!(

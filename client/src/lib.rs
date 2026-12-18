@@ -77,6 +77,12 @@
 //! default as [`Version::Http1_1`]. Hints are per-[`Conn`]; mix them freely on requests sharing
 //! one [`Client`].
 //!
+//! [`Client::with_http_version`] sets the hint that every conn built by that client starts with.
+//! A hint set on the conn replaces it, and [`Conn::without_http_version`] returns one request to
+//! auto-discovery. The client-level hint applies to every origin the client is used for, so it
+//! belongs on a clone that also has a [base](Client::with_base) for an origin known to speak
+//! that version.
+//!
 //! | hint | behavior | curl equivalent |
 //! |---|---|---|
 //! | `Version::Http3` | Dial QUIC directly, skipping the Alt-Svc cache. Continues to h2 / h1.1 if the QUIC connection fails. | `--http3` |

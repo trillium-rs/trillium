@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.23] - 2026-12-17
+
+### Added
+
+- `Client::with_http_version` sets the version hint that every conn built by the client starts
+  with, so a client for an origin known to speak cleartext HTTP/2 can say so once instead of on
+  each request. `Conn::with_http_version` still replaces the hint for one request. Unset by
+  default; `Client::without_http_version` unsets it. The hint applies to every origin the client
+  is used for, so it is best set on a clone that also has a base.
+- `Conn::without_http_version` clears a conn's version hint, returning that request to
+  auto-discovery.
+
 ## [0.9.22] - 2026-12-10
 
 ### Added

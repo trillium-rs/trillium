@@ -16,6 +16,8 @@ pub(crate) use h1::{request_head, response_head};
 mod h1_tests;
 mod h2;
 mod h3;
+#[cfg(test)]
+mod http_version_tests;
 mod request_body_buffer;
 mod route;
 mod shared;
@@ -199,10 +201,14 @@ pub struct Conn {
     /// `Some(version)` names the protocol to try first. Post-execution this is `Some(version)`
     /// reflecting the version the request was actually sent over.
     ///
+    /// A new conn starts with its client's hint, which is unset unless
+    /// [`Client::with_http_version`](crate::Client::with_http_version) was called. Setting a
+    /// version here replaces that hint for this request, and `without_http_version` clears it.
+    ///
     /// The public [`http_version`](Conn::http_version) accessor resolves `None` to
     /// [`Version::Http1_1`]. See the crate-level [Protocol selection][crate#protocol-selection]
     /// documentation.
-    #[field(set, with, option_set_some)]
+    #[field(set, with, without, option_set_some)]
     pub(crate) http_version: Option<Version>,
 
     /// Whether a request that cannot be carried by the protocol it was matched to fails

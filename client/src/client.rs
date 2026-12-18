@@ -7,7 +7,7 @@ use crate::{
 use std::{any::Any, fmt::Debug, sync::Arc, time::Duration};
 use trillium_http::{
     HeaderName, HeaderValues, Headers, HttpContext, KnownHeaderName, Method, ProtocolSession,
-    ReceivedBodyState, TypeSet,
+    ReceivedBodyState, TypeSet, Version,
 };
 use trillium_server_common::{
     ArcedConnector, ArcedQuicClientConfig, Connector, Destination, QuicClientConfig, TcpKeepalive,
@@ -166,6 +166,40 @@ pub struct Client {
     #[field(get, set, with, copy, without, option_set_some)]
     tcp_keepalive: Option<TcpKeepalive>,
 
+    /// the default http version hint for every conn this client builds
+    ///
+    /// Unset by default, which leaves each request to the auto-discovery described in the
+    /// crate-level [Protocol selection][crate#protocol-selection] documentation. A version set
+    /// here is the hint each conn starts with, exactly as if [`Conn::with_http_version`] had been
+    /// called on it. Calling that on a conn replaces the client's hint for that request, and
+    /// [`Conn::without_http_version`] returns that request to auto-discovery.
+    ///
+    /// A hint takes the place of auto-discovery, and a client-level hint does so for every request
+    /// the client makes, whichever origin it is addressed to. That includes follow-up requests a
+    /// handler builds from [`Conn::client`], such as a redirect to another origin. Set it on a
+    /// clone that also has a [base](Client::with_base) for an origin known to speak that
+    /// version. Clones share connection pools, so the rest of the application can keep using
+    /// the original client:
+    ///
+    /// ```
+    /// use trillium_client::{Client, Version};
+    /// use trillium_testing::client_config;
+    ///
+    /// let client = Client::new(client_config());
+    /// let greeter = client
+    ///     .clone()
+    ///     .with_base("http://greeter.internal:8080")
+    ///     .with_http_version(Version::Http2);
+    ///
+    /// assert_eq!(greeter.http_version(), Some(Version::Http2));
+    /// assert_eq!(greeter.get("/hello").http_version(), Version::Http2);
+    /// assert_eq!(client.http_version(), None);
+    /// ```
+    ///
+    /// Queries to an encrypted-DNS resolver do not take this hint.
+    #[field(get, set, with, without, copy, option_set_some)]
+    http_version: Option<Version>,
+
     /// Default for [`Conn::strict_http_version`] on every conn this client builds.
     ///
     /// Off by default. When on, a request that cannot be carried by the protocol it was matched
@@ -278,6 +312,7 @@ impl Client {
             base: None,
             default_headers: Arc::new(default_request_headers()),
             timeout: None,
+            http_version: None,
             strict_http_version: false,
             tcp_keepalive: None,
             context: Default::default(),
@@ -340,6 +375,7 @@ impl Client {
             base: None,
             default_headers: Arc::new(default_request_headers()),
             timeout: None,
+            http_version: None,
             strict_http_version: false,
             tcp_keepalive: None,
             context: Arc::new(context),
@@ -483,7 +519,7 @@ impl Client {
             error,
             body_override: None,
             timeout: self.timeout,
-            http_version: None,
+            http_version: self.http_version,
             strict_http_version: self.strict_http_version,
             state: TypeSet::new(),
             context: self.context.clone(),

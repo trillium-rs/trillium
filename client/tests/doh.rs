@@ -14,12 +14,12 @@ use hickory_proto::{
 use std::{
     net::Ipv4Addr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
 use trillium::Conn;
-use trillium_client::Client;
+use trillium_client::{Client, Version};
 use trillium_testing::{harness, test};
 
 /// A wire-format DoH response resolving any queried name to `ip` via an A record.
@@ -89,6 +89,57 @@ async fn resolves_and_connects_through_doh() {
         queries.load(Ordering::SeqCst),
         after_first,
         "the second request should be served from the DNS cache"
+    );
+
+    target.shut_down().await;
+    resolver.shut_down().await;
+}
+
+/// The client's default version hint describes the origins it is used for. The DoH query is a
+/// request to the resolver, so it negotiates on its own rather than inheriting that hint.
+#[test(harness)]
+async fn client_default_version_hint_does_not_apply_to_doh_queries() {
+    let target = trillium_smol::config()
+        .with_host("127.0.0.1")
+        .with_port(0)
+        .spawn(|conn: Conn| async move {
+            let version = conn.http_version();
+            conn.ok(format!("{version:?}"))
+        });
+    let target_addr = target.info().await.tcp_socket_addr().copied().unwrap();
+    let target_ip = match target_addr.ip() {
+        std::net::IpAddr::V4(ip) => ip,
+        other => panic!("expected an ipv4 loopback bind, got {other}"),
+    };
+
+    let resolver_versions = Arc::new(Mutex::new(Vec::new()));
+    let versions = resolver_versions.clone();
+    let resolver = trillium_smol::config()
+        .with_host("127.0.0.1")
+        .with_port(0)
+        .spawn(move |conn: Conn| {
+            let versions = versions.clone();
+            async move {
+                versions.lock().unwrap().push(conn.http_version());
+                conn.with_response_header("content-type", "application/dns-message")
+                    .ok(a_record_response(target_ip))
+            }
+        });
+    let resolver_addr = resolver.info().await.tcp_socket_addr().copied().unwrap();
+
+    let client = Client::new(trillium_smol::ClientConfig::default())
+        .with_doh(format!("http://{resolver_addr}/dns-query"))
+        .with_http_version(Version::Http2);
+
+    let url = format!("http://nonexistent.test:{}/", target_addr.port());
+    let mut conn = client.get(url.as_str()).await.unwrap();
+    assert_eq!(conn.response_body().read_string().await.unwrap(), "Http2");
+
+    let resolver_versions = resolver_versions.lock().unwrap().clone();
+    assert!(!resolver_versions.is_empty());
+    assert!(
+        resolver_versions.iter().all(|v| *v == Version::Http1_1),
+        "DoH queries inherited the client's version hint: {resolver_versions:?}"
     );
 
     target.shut_down().await;
