@@ -1,10 +1,9 @@
-use crate::{Body, Buffer, Error, Headers, HttpConfig, MutCow, ProtocolSession, copy};
+use crate::{Body, Buffer, Headers, HttpConfig, MutCow, ProtocolSession};
 use Poll::{Pending, Ready};
 use ReceivedBodyState::{Chunked, End, PartialChunkSize, Raw};
 use encoding_rs::Encoding;
 use futures_lite::{AsyncRead, AsyncWrite, ready};
 use std::{
-    borrow::Cow,
     fmt::{self, Debug, Formatter},
     io::{self, ErrorKind},
     pin::Pin,
@@ -14,8 +13,11 @@ use std::{
 mod chunked;
 mod h3_data;
 mod raw;
+mod read;
+mod state;
 
 pub(crate) use chunked::write_chunk;
+pub use state::{H3BodyFrameType, ReceivedBodyState};
 
 /// A received http body
 ///
@@ -258,69 +260,8 @@ where
         self
     }
 
-    /// # Reads entire body to String.
-    ///
-    /// This uses the encoding determined by the content-type (mime) charset. If an
-    /// encoding problem is encountered, the returned String will contain utf8
-    /// replacement characters.
-    ///
-    /// Can only be performed once per Conn — the body bytes are not cached.
-    ///
-    /// # Errors
-    ///
-    /// This will return an error if there is an IO error on the
-    /// underlying transport such as a disconnect
-    ///
-    /// This will also return an error if the length exceeds the maximum length. To override this
-    /// value on this specific body, use [`ReceivedBody::with_max_len`] or
-    /// [`ReceivedBody::set_max_len`]
-    pub async fn read_string(self) -> crate::Result<String> {
-        let encoding = self.encoding();
-        let bytes = self.read_bytes().await?;
-        let (decoded, _, _) = encoding.decode(&bytes);
-        if let Cow::Borrowed(decoded) = decoded
-            && decoded.len() == bytes.len()
-        {
-            // The bytes decoded to themselves, so they can become the string without a copy.
-            return Ok(String::from_utf8(bytes)
-                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()));
-        }
-        Ok(decoded.into_owned())
-    }
-
     fn owns_transport(&self) -> bool {
         self.transport.as_ref().is_some_and(MutCow::is_owned)
-    }
-
-    /// Similar to [`ReceivedBody::read_string`], but returns the raw bytes. This is useful for
-    /// bodies that are not text.
-    ///
-    /// You can use this in conjunction with `encoding` if you need different handling of malformed
-    /// character encoding than the lossy conversion provided by [`ReceivedBody::read_string`].
-    ///
-    /// # Errors
-    ///
-    /// This will return an error if there is an IO error on the underlying transport such as a
-    /// disconnect
-    ///
-    /// This will also return an error if the length exceeds
-    /// [`received_body_max_len`][HttpConfig::with_received_body_max_len]. To override this value on
-    /// this specific body, use [`ReceivedBody::with_max_len`] or [`ReceivedBody::set_max_len`]
-    pub async fn read_bytes(mut self) -> crate::Result<Vec<u8>> {
-        let mut vec = if let Some(len) = self.content_length {
-            if len > self.max_len {
-                return Err(Error::ReceivedBodyTooLong(self.max_len));
-            }
-
-            let len = usize::try_from(len).map_err(|_| Error::ReceivedBodyTooLong(self.max_len))?;
-
-            Vec::with_capacity(len.min(self.max_preallocate))
-        } else {
-            Vec::with_capacity(self.initial_len)
-        };
-
-        crate::util::read_to_end(&mut self, &mut vec).await?;
-        Ok(vec)
     }
 
     fn read_raw(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
@@ -329,23 +270,6 @@ where
         } else {
             Ready(Err(ErrorKind::NotConnected.into()))
         }
-    }
-
-    /// Consumes the remainder of this body from the underlying transport by reading it to the end
-    /// and discarding the contents. This is important for http1.1 keepalive, but most of the
-    /// time you do not need to directly call this. It returns the number of bytes consumed.
-    ///
-    /// # Errors
-    ///
-    /// This will return an [`std::io::Result::Err`] if there is an io error on the underlying
-    /// transport, such as a disconnect
-    #[allow(
-        clippy::missing_errors_doc,
-        reason = "errors are documented above; clippy doesn't detect the section"
-    )]
-    pub async fn drain(self) -> io::Result<u64> {
-        let copy_loops_per_yield = self.copy_loops_per_yield;
-        copy(self, futures_lite::io::sink(), copy_loops_per_yield).await
     }
 }
 
@@ -458,100 +382,6 @@ where
 
 type StateOutput = Poll<io::Result<(ReceivedBodyState, usize)>>;
 
-impl<Transport> AsyncRead for ReceivedBody<'_, Transport>
-where
-    Transport: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
-{
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<io::Result<usize>> {
-        const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
-        while let Some(offset) = self.send_100_continue_offset {
-            let n = {
-                let Some(transport) = self.transport.as_deref_mut() else {
-                    return Ready(Err(ErrorKind::NotConnected.into()));
-                };
-                if offset == 0 {
-                    log::trace!("sending 100-continue");
-                }
-                ready!(Pin::new(transport).poll_write(cx, &CONTINUE[offset..]))?
-            };
-            if n == 0 {
-                return Ready(Err(ErrorKind::WriteZero.into()));
-            }
-            let new_offset = offset + n;
-            self.send_100_continue_offset = if new_offset >= CONTINUE.len() {
-                None
-            } else {
-                Some(new_offset)
-            };
-        }
-
-        for _ in 0..self.copy_loops_per_yield {
-            let (new_body_state, bytes) = ready!(match *self.state {
-                Chunked { remaining, total } => self.handle_chunked(cx, buf, remaining, total),
-                PartialChunkSize { total } => self.handle_partial(cx, buf, total),
-                Raw { total } => self.handle_raw(cx, buf, total),
-                ReceivedBodyState::H3Data {
-                    remaining_in_frame,
-                    total,
-                    frame_type,
-                    partial_frame_header,
-                } => self.handle_h3_data(
-                    cx,
-                    buf,
-                    remaining_in_frame,
-                    total,
-                    frame_type,
-                    partial_frame_header,
-                ),
-                ReceivedBodyState::ReadingH1Trailers { total } => {
-                    self.handle_reading_h1_trailers(cx, buf, total)
-                }
-                End => Ready(Ok((End, 0))),
-            })?;
-
-            *self.state = new_body_state;
-
-            if *self.state == End {
-                if bytes == 0
-                    && let Some(h3_trailer_future) = self.h3_trailer_future.as_mut()
-                {
-                    let trailers = ready!(h3_trailer_future.as_mut().poll(cx))?;
-                    *self.trailers = Some(trailers);
-                    *self.h3_trailer_future = None;
-                }
-
-                // h2 trailers are stashed on the per-stream `StreamState` before EOF, so
-                // they're already present at `End` — no boxed future needed. Replacing
-                // the session with `Http1` makes subsequent `End` re-entries idempotent.
-                if bytes == 0
-                    && let Some((h2_connection, stream_id)) =
-                        std::mem::replace(&mut self.protocol_session, ProtocolSession::Http1)
-                            .as_h2()
-                    && let Some(trailers) = h2_connection.take_trailers(stream_id)
-                {
-                    *self.trailers = Some(trailers);
-                }
-
-                if self.on_completion.is_some() && self.owns_transport() {
-                    let transport = self.transport.take().unwrap().unwrap_owned();
-                    let on_completion = self.on_completion.take().unwrap();
-                    on_completion(transport);
-                }
-                return Ready(Ok(bytes));
-            } else if bytes != 0 {
-                return Ready(Ok(bytes));
-            }
-        }
-
-        cx.waker().wake_by_ref();
-        Pending
-    }
-}
-
 impl<Transport> crate::BodySource for ReceivedBody<'static, Transport>
 where
     Transport: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
@@ -569,139 +399,6 @@ impl<Transport> Debug for ReceivedBody<'_, Transport> {
             .field("buffer", &format_args!(".."))
             .field("on_completion", &self.on_completion.is_some())
             .finish()
-    }
-}
-
-/// The type of H3 frame currently being processed in [`ReceivedBodyState::H3Data`].
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
-#[allow(missing_docs)]
-#[doc(hidden)]
-pub enum H3BodyFrameType {
-    /// Initial state — no frame decoded yet.
-    #[default]
-    Start,
-    /// Inside a DATA frame — body bytes to keep.
-    Data,
-    /// Inside an unknown frame — payload bytes to discard.
-    Unknown,
-    /// Inside a trailing HEADERS frame — accumulate into buffer for parsing.
-    Trailers,
-}
-
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
-#[allow(missing_docs)]
-#[doc(hidden)]
-pub enum ReceivedBodyState {
-    /// read state for a chunked-encoded body. the number of bytes that have been read from the
-    /// current chunk is the difference between remaining and total.
-    Chunked {
-        /// remaining indicates the bytes left _in the current
-        /// chunk_. initial state is zero.
-        remaining: u64,
-
-        /// total indicates the absolute number of bytes read from all chunks
-        total: u64,
-    },
-
-    /// read state when we have buffered content between subsequent polls because chunk framing
-    /// overlapped a buffer boundary
-    PartialChunkSize { total: u64 },
-
-    /// Plain payload bytes from the transport, with optional content-length bound. No
-    /// framing happens here, just `max_len` / content-length enforcement against a
-    /// running total. With a declared length, reads are clamped to the remaining
-    /// declared bytes and the state ends at the boundary; without one, ends on EOF.
-    ///
-    /// Used for HTTP/1.x bodies declared via `Content-Length`, HTTP/2 bodies (the h2
-    /// driver demuxes DATA frames into a per-stream receive ring upstream of this),
-    /// HTTP/1.0 read-to-close response bodies, and raw upgrade transports (CONNECT,
-    /// websockets-over-h1).
-    Raw {
-        /// total body bytes read.
-        total: u64,
-    },
-
-    /// read state for an H3 body framed as DATA frames.
-    H3Data {
-        /// bytes remaining in the current frame (DATA, Unknown, or Trailers). zero means we need
-        /// to read the next frame header.
-        remaining_in_frame: u64,
-
-        /// total body bytes read across all DATA frames.
-        total: u64,
-
-        /// what kind of frame we're currently inside.
-        frame_type: H3BodyFrameType,
-
-        /// when true, a partial frame header is sitting in `self.buffer` and needs more bytes
-        /// before we can decode it.
-        partial_frame_header: bool,
-    },
-
-    /// accumulating the HTTP/1.1 chunked trailer-section after the last-chunk (`0\r\n`).
-    ///
-    /// The trailer bytes (including any partially-received trailer headers) live in
-    /// `ReceivedBody::buffer` until a final empty line (`\r\n\r\n` or bare `\r\n`) is found.
-    /// Accumulation is capped at `HttpConfig::max_header_list_size` — the same bound the
-    /// h2/h3 field-section decoders apply — and errors out past it.
-    ReadingH1Trailers {
-        /// total body bytes read across all chunks (for bounds-checking)
-        total: u64,
-    },
-
-    /// the terminal read state
-    #[default]
-    End,
-}
-
-impl ReceivedBodyState {
-    /// Initial state for an HTTP/1.x body framed via `Content-Length` and/or
-    /// `Transfer-Encoding: chunked`. Chunked encoding produces [`Self::Chunked`];
-    /// `Some(0)` collapses to [`Self::End`]; everything else — including `None` for
-    /// HTTP/1.0 read-to-close — produces [`Self::Raw`], whose handler clamps reads to
-    /// the declared length when one is present.
-    pub fn new_h1(content_length: Option<u64>, transfer_encoding_chunked: bool) -> Self {
-        if transfer_encoding_chunked {
-            Self::Chunked {
-                remaining: 0,
-                total: 0,
-            }
-        } else if let Some(0) = content_length {
-            Self::End
-        } else {
-            Self::Raw { total: 0 }
-        }
-    }
-
-    /// Initial state for an HTTP/2 body — [`Self::Raw`] with a zero running total,
-    /// since the h2 transport already yields plain payload bytes.
-    pub fn new_h2() -> Self {
-        Self::Raw { total: 0 }
-    }
-
-    /// Initial state for an HTTP/3 body framed as DATA frames.
-    pub fn new_h3() -> Self {
-        Self::H3Data {
-            remaining_in_frame: 0,
-            total: 0,
-            frame_type: H3BodyFrameType::Start,
-            partial_frame_header: false,
-        }
-    }
-
-    /// Whether the body's read state is one whose first poll has not yet produced any
-    /// bytes. False for [`Self::End`] (terminal) and for the intermediate states
-    /// [`Self::PartialChunkSize`] / [`Self::ReadingH1Trailers`] that are only reached
-    /// after some reading has occurred.
-    pub fn is_unread(&self) -> bool {
-        matches!(
-            self,
-            Self::Chunked {
-                total: 0,
-                remaining: 0
-            } | Self::Raw { total: 0 }
-                | Self::H3Data { total: 0, .. }
-        )
     }
 }
 
