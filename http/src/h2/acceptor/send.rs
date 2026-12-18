@@ -387,8 +387,25 @@ where
                 }
             }
 
-            let front_terminal = cursor.parts.front().is_some_and(OutboundPart::is_terminal);
             let send_open = !self.lifecycle_send_closed(stream_id);
+
+            // Once our `END_STREAM` is framed, only a reset may follow it. Anything else still
+            // staged asks to end a stream that has already ended. A handler that closes its
+            // transport and then drops it asks twice, and the second request can't be recognized
+            // as a repeat while the driver holds the first, picked up but not yet framed.
+            let front_is_stale = cursor
+                .parts
+                .front()
+                .is_some_and(|part| !matches!(part, OutboundPart::Reset(_)));
+            if !send_open && front_is_stale {
+                log::trace!(
+                    "h2 stream {stream_id}: send half already closed; discarding {} staged part(s)",
+                    cursor.parts.len()
+                );
+                return DrainOutcome::Done;
+            }
+
+            let front_terminal = cursor.parts.front().is_some_and(OutboundPart::is_terminal);
 
             // Drain the streaming ring before a terminator, and while the queue is empty but the
             // send half is still open (a bidi tunnel awaiting handler writes).
