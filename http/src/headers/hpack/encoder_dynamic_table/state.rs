@@ -270,17 +270,14 @@ impl TableState {
         if name_index.by_value.get(value) == Some(&evicted_abs) {
             name_index.by_value.remove(value);
         }
-        let drop_name_entry = if name_index.latest_any == evicted_abs {
-            match name_index.by_value.values().copied().max() {
+        let drop_name_entry = name_index.latest_any == evicted_abs
+            && match name_index.by_value.values().copied().max() {
                 Some(newest) => {
                     name_index.latest_any = newest;
                     false
                 }
                 None => true,
-            }
-        } else {
-            false
-        };
+            };
         if drop_name_entry {
             self.by_name.remove(name);
         }
