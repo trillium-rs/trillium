@@ -5,7 +5,10 @@
 //! the pending-bytes resumption logic. Each round-trip writes through `Upgrade`'s
 //! `AsyncWrite` and decodes the wire bytes back.
 
-use super::*;
+use super::{
+    write::{H1ChunkedState, H3FramedState},
+    *,
+};
 use crate::{Buffer, Headers, Method, ReceivedBody, Upgrade, Version};
 use encoding_rs::UTF_8;
 use futures_lite::{AsyncRead, AsyncWrite, AsyncWriteExt, io::Cursor};
