@@ -8,6 +8,9 @@ use std::{
 };
 use trillium::{BoxedHandler, Conn, Handler, Info, KnownHeaderName, Method, Upgrade};
 
+#[cfg(test)]
+mod tests;
+
 const ALL_METHODS: [Method; 5] = [
     Method::Delete,
     Method::Get,
@@ -631,7 +634,8 @@ impl Handler for Router {
         let routefinder = mem::take(&mut self.routefinder);
         for (route, (methods, mut handler)) in routefinder.0 {
             handler.init(info).await;
-            self.routefinder.add(methods, route, handler);
+            // `MethodRoutefinder::add` boxes its handler, and this one is already boxed
+            let Ok(()) = self.routefinder.0.add(route, (methods, handler));
         }
     }
 }
