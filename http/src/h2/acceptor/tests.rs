@@ -26,6 +26,7 @@ mod read_ahead;
 mod recv_headers;
 mod release;
 mod repeated_close;
+mod request_trailers;
 mod send;
 mod shutdown;
 mod signals;

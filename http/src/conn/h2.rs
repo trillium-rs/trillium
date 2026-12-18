@@ -3,7 +3,7 @@ use crate::{
     Buffer, Conn, Headers, KnownHeaderName, Method, ProtocolSession, Status, TypeSet, Version,
     after_send::AfterSend,
     conn::ConnInner,
-    h2::{H2Connection, H2ErrorCode},
+    h2::{H2Connection, H2ErrorCode, H2Stream},
     headers::{
         date::current_date_header,
         hpack::{FieldSection, PseudoHeaders},
@@ -18,8 +18,8 @@ where
     Transport: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
 {
     /// Build a `Conn` from the bits an HTTP/2 stream-open hands the driver: the shared
-    /// connection, the stream id, the decoded request field section, the per-stream
-    /// transport, and when the request arrived.
+    /// connection, the stream id and a handle on the stream, the decoded request field section,
+    /// the per-stream transport, and when the request arrived.
     ///
     /// Synchronous — no I/O required at this point because the driver has already decoded the
     /// HEADERS block.
@@ -33,6 +33,7 @@ where
     pub(crate) fn new_h2(
         h2_connection: Arc<H2Connection>,
         stream_id: u32,
+        h2_stream: H2Stream,
         request_headers: FieldSection<'static>,
         transport: Transport,
         start_time: Instant,
@@ -77,6 +78,7 @@ where
                     connection: h2_connection,
                     stream_id,
                 },
+                h2_stream: Some(h2_stream),
                 request_trailers: None,
                 upgrade: false,
                 peer_gone: None,

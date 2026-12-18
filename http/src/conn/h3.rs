@@ -207,6 +207,7 @@ where
                     connection: h3_connection,
                     stream_id,
                 },
+                h2_stream: None,
                 request_trailers: None,
                 upgrade: false,
             }),

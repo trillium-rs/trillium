@@ -1,4 +1,4 @@
-use crate::{Body, Buffer, Headers, HttpConfig, MutCow, ProtocolSession};
+use crate::{Body, Buffer, Headers, HttpConfig, MutCow, ProtocolSession, h2::H2Stream};
 use Poll::{Pending, Ready};
 use ReceivedBodyState::{Chunked, End, PartialChunkSize, Raw};
 use encoding_rs::Encoding;
@@ -125,6 +125,10 @@ pub struct ReceivedBody<'conn, Transport> {
     /// driver-decoded trailers (h2 synchronously, h3 asynchronously).
     protocol_session: ProtocolSession,
 
+    /// The HTTP/2 stream this body is read from, when the body's owner holds a handle on it.
+    /// Without one, HTTP/2 trailers are looked up by `protocol_session`'s stream id.
+    h2_stream: Option<H2Stream>,
+
     /// Pending h3 trailer-decode future
     h3_trailer_future: MutCow<'conn, Option<H3TrailerFuture>>,
 
@@ -192,6 +196,7 @@ where
             trailers: None.into(),
             send_100_continue_offset: None,
             protocol_session: ProtocolSession::Http1,
+            h2_stream: None,
             h3_trailer_future: None.into(),
             h3_trailer_payload_buffer: Vec::new().into(),
         }
@@ -249,6 +254,14 @@ where
     #[cfg(not(feature = "unstable"))]
     pub(crate) fn with_protocol_session(mut self, protocol_session: ProtocolSession) -> Self {
         self.protocol_session = protocol_session;
+        self
+    }
+
+    /// Read this body's HTTP/2 trailers through `h2_stream` rather than by stream id, so they
+    /// stay reachable once the driver has forgotten the stream.
+    #[must_use]
+    pub(crate) fn with_h2_stream(mut self, h2_stream: Option<H2Stream>) -> Self {
+        self.h2_stream = h2_stream;
         self
     }
 
@@ -322,6 +335,7 @@ impl<T> ReceivedBody<'_, T> {
             trailers,
             send_100_continue_offset,
             protocol_session,
+            h2_stream,
             h3_trailer_future,
             h3_trailer_payload_buffer,
         } = self;
@@ -346,6 +360,7 @@ impl<T> ReceivedBody<'_, T> {
             trailers: trailers.try_into_owned()?,
             send_100_continue_offset,
             protocol_session,
+            h2_stream,
             h3_trailer_future: h3_trailer_future.try_into_owned()?,
             h3_trailer_payload_buffer: h3_trailer_payload_buffer.try_into_owned()?,
         })

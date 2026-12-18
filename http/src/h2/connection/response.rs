@@ -5,7 +5,7 @@
 //! trailers stashed by the driver after the body's `END_STREAM`.
 
 use super::H2Connection;
-use crate::Headers;
+use crate::{Headers, h2::H2Stream};
 #[cfg(feature = "unstable")]
 use std::{
     future::Future,
@@ -94,12 +94,6 @@ impl H2Connection {
     /// the stream is gone (already closed) or no trailers were received.
     pub(crate) fn take_trailers(&self, stream_id: u32) -> Option<Headers> {
         let stream = self.streams_lock().get(&stream_id).cloned()?;
-        stream
-            .recv
-            .trailers
-            .lock()
-            .expect("recv trailers mutex poisoned")
-            .take()
-            .map(|trailers| *trailers)
+        H2Stream::new(stream).take_trailers()
     }
 }

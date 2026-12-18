@@ -160,6 +160,7 @@ impl Conn<Synthetic> {
                 scheme: None,
                 protocol: None,
                 protocol_session: ProtocolSession::Http1,
+                h2_stream: None,
                 request_trailers: None,
                 upgrade: false,
                 peer_gone: None,
