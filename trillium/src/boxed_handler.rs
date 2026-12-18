@@ -134,7 +134,7 @@ impl BoxedHandler {
 
     /// Determine if this `BoxedHandler` is the specified type
     pub fn is<T: Any + 'static>(&self) -> bool {
-        self.as_any().is::<T>()
+        self.0.as_any().is::<T>()
     }
 
     /// Attempt to transform this `BoxedHandler` into the specified type
@@ -188,5 +188,22 @@ impl Handler for BoxedHandler {
 
     fn name(&self) -> Cow<'static, str> {
         self.0.name()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BoxedHandler;
+
+    #[test]
+    fn type_checks_see_the_handler_inside_the_box() {
+        let mut boxed = BoxedHandler::new("hello");
+        assert!(boxed.is::<&'static str>());
+        assert!(!boxed.is::<String>());
+        assert!(!boxed.is::<BoxedHandler>());
+        assert_eq!(boxed.downcast_ref::<&'static str>(), Some(&"hello"));
+        assert_eq!(boxed.downcast_mut::<&'static str>(), Some(&mut "hello"));
+        assert!(boxed.downcast_ref::<String>().is_none());
+        assert_eq!(boxed.downcast::<&'static str>().ok(), Some("hello"));
     }
 }

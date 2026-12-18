@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-17
+
+### Fixed
+
+- `BoxedHandler::is` previously answered for `BoxedHandler` itself instead of for the dyn handler it
+  holds, so it returned `false` for the held handler's type. It now agrees with `downcast_ref`.
+
 ## [1.5.0] - 2026-12-10
 
 ### Added
