@@ -765,7 +765,7 @@ fn qpack_encoder_corpus() {
         .ok()
         .map(PathBuf::from);
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/qifs");
-    if external_dir.is_none() && !base.exists() {
+    if external_dir.is_none() && !base.join("qifs").exists() {
         eprintln!("qifs submodule not checked out, skipping QPACK encoder corpus test");
         return;
     }
