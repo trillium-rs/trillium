@@ -8,7 +8,7 @@
 
 use crate::{
     Acceptor, ArcHandler, Runtime, RuntimeTrait, Server,
-    running_config::{PEER_CLOSE_TIMEOUT, RunningConfig},
+    running_config::{PEER_CLOSE_TIMEOUT, RunningConfig, stamp_provenance},
 };
 use futures_lite::io::{AsyncRead, AsyncWrite};
 use std::{
@@ -18,7 +18,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use trillium::{Conn, Handler, KnownHeaderName, Listener, Transport, Upgrade};
+use trillium::{Conn, Handler, KnownHeaderName, Listener, PeerCertificates, Transport, Upgrade};
 use trillium_http::h2::{H2Connection, H2Transport};
 
 /// HTTP/2 client connection preface (RFC 9113 §3.4). The first 24 bytes every HTTP/2 client
@@ -30,11 +30,10 @@ impl<S: Server, A: Acceptor<S::Transport>> RunningConfig<S, A> {
     /// Drive an HTTP/2 connection end-to-end: construct the [`H2Connection`], run its driver
     /// loop, and spawn a per-stream task running the user handler for every emitted [`Conn`].
     ///
-    /// `peer_ip`, the listener provenance, and the transport's security are populated onto each
-    /// per-stream [`Conn`] before the handler runs, matching [`crate::running_config`]'s HTTP/1.1
-    /// path. The listener, when present, is inserted into the conn's state — both the
-    /// [`Listener`](trillium::Listener) itself and, for an addressed listener, its [`SocketAddr`]
-    /// as the ingress address. The
+    /// `peer_ip`, the listener provenance, the peer's certificate chain, and the transport's
+    /// security are populated onto each per-stream [`Conn`] before the handler runs. The listener,
+    /// when present, is inserted into the conn's state — both the [`Listener`](trillium::Listener)
+    /// itself and, for an addressed listener, its [`SocketAddr`] as the ingress address. The
     /// configured `alt-svc`, when present, is set as the response header on every emitted stream.
     /// Security reflects the underlying transport: cleartext h2c is `false`; ALPN-negotiated h2 and
     /// TLS-prior-knowledge h2 both reflect whatever the TLS acceptor reports.
@@ -44,6 +43,7 @@ impl<S: Server, A: Acceptor<S::Transport>> RunningConfig<S, A> {
         handler: ArcHandler<impl Handler>,
         peer_ip: Option<IpAddr>,
         listener: Option<Listener>,
+        peer_certificates: Option<PeerCertificates>,
     ) where
         T: AsyncRead + AsyncWrite + Unpin + Send + Sync + 'static,
     {
@@ -66,6 +66,7 @@ impl<S: Server, A: Acceptor<S::Transport>> RunningConfig<S, A> {
                     log::trace!("run_h2: spawning handler task for stream {stream_id:?}");
                     let handler = handler.clone();
                     let listener = listener.clone();
+                    let peer_certificates = peer_certificates.clone();
                     runtime.spawn_detached(async move {
                         // A reference, so the `async move` below takes it rather than the handler
                         // the upgrade still needs.
@@ -75,12 +76,7 @@ impl<S: Server, A: Acceptor<S::Transport>> RunningConfig<S, A> {
                             conn.set_peer_ip(peer_ip);
                             conn.set_secure(is_secure);
                             let mut conn = Conn::from(conn);
-                            if let Some(listener) = listener {
-                                if let Some(addr) = listener.socket_addr() {
-                                    conn.insert_state(addr);
-                                }
-                                conn.insert_state(listener);
-                            }
+                            stamp_provenance(&mut conn, listener, peer_certificates);
                             if let Some(alt_svc) = local_alt_svc {
                                 conn.response_headers_mut()
                                     .try_insert(KnownHeaderName::AltSvc, alt_svc);

@@ -15,7 +15,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
-use trillium_server_common::{Acceptor, AsyncRead, AsyncWrite, Transport};
+use trillium_server_common::{Acceptor, AsyncRead, AsyncWrite, PeerCertificates, Transport};
 
 /// trillium [`Acceptor`] for Rustls
 
@@ -159,6 +159,11 @@ impl<T: Transport> Transport for RustlsServerTransport<T> {
 
     fn negotiated_alpn(&self) -> Option<Cow<'_, [u8]>> {
         self.as_ref().alpn_protocol().map(Cow::Borrowed)
+    }
+
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        let chain = self.as_ref().peer_certificates()?;
+        PeerCertificates::new(chain.iter().map(|certificate| &**certificate))
     }
 }
 

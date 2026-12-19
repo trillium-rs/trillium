@@ -1,6 +1,7 @@
 use async_compat::Compat;
 use futures_lite::{AsyncRead, AsyncWrite};
 use quinn::VarInt;
+use rustls::pki_types::CertificateDer;
 use std::{
     fmt::{self, Debug, Formatter},
     future::Future,
@@ -10,7 +11,8 @@ use std::{
 };
 use trillium_macros::{AsyncRead, AsyncWrite};
 use trillium_server_common::{
-    QuicConnectionTrait, QuicTransportBidi, QuicTransportReceive, QuicTransportSend, Transport,
+    PeerCertificates, QuicConnectionTrait, QuicTransportBidi, QuicTransportReceive,
+    QuicTransportSend, Transport,
 };
 
 /// A bidirectional QUIC stream, combining quinn's split send/recv
@@ -188,6 +190,15 @@ impl QuicConnectionTrait for QuinnConnection {
 
     fn max_datagram_size(&self) -> Option<usize> {
         self.0.max_datagram_size()
+    }
+
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        let chain = self
+            .0
+            .peer_identity()?
+            .downcast::<Vec<CertificateDer<'static>>>()
+            .ok()?;
+        PeerCertificates::new(chain.iter().map(|certificate| &**certificate))
     }
 }
 

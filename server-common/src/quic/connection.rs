@@ -1,5 +1,6 @@
 use super::{BoxedBidiStream, BoxedFuture, BoxedRecvStream, BoxedSendStream, QuicConnectionTrait};
 use std::{fmt::Debug, io, net::SocketAddr, sync::Arc};
+use trillium::PeerCertificates;
 
 type ReceiveDatagramCallback<'a> = Box<dyn FnOnce(&[u8]) + Send + 'a>;
 
@@ -16,6 +17,7 @@ trait ObjectSafeQuicConnection: Send + Sync {
         callback: ReceiveDatagramCallback<'a>,
     ) -> BoxedFuture<'a, io::Result<()>>;
     fn max_datagram_size(&self) -> Option<usize>;
+    fn peer_certificates(&self) -> Option<PeerCertificates>;
 }
 
 impl<T: QuicConnectionTrait> ObjectSafeQuicConnection for T {
@@ -68,6 +70,10 @@ impl<T: QuicConnectionTrait> ObjectSafeQuicConnection for T {
 
     fn max_datagram_size(&self) -> Option<usize> {
         QuicConnectionTrait::max_datagram_size(self)
+    }
+
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        QuicConnectionTrait::peer_certificates(self)
     }
 }
 
@@ -140,5 +146,13 @@ impl QuicConnection {
     /// The maximum datagram payload size the peer will accept, if datagrams are supported.
     pub fn max_datagram_size(&self) -> Option<usize> {
         self.0.max_datagram_size()
+    }
+
+    /// The certificate chain the peer presented during the handshake, if any.
+    ///
+    /// The chain is assembled on each call. An HTTP/3 [`Conn`](trillium::Conn) already carries it
+    /// as [`Conn::peer_certificates`](trillium::Conn::peer_certificates).
+    pub fn peer_certificates(&self) -> Option<PeerCertificates> {
+        self.0.peer_certificates()
     }
 }

@@ -64,6 +64,9 @@ pub use info::Info;
 mod listeners;
 pub use listeners::{Listener, ListenerKind, Listeners};
 
+mod peer_certificates;
+pub use peer_certificates::PeerCertificates;
+
 mod boxed_handler;
 pub use boxed_handler::BoxedHandler;
 

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.17] - 2026-12-19
+
+### Added
+
+- Inserted the peer's certificate chain from the transport into conn state over HTTP/1.1, HTTP/2,
+  and HTTP/3, so handlers can read it with `Conn::peer_certificates`.
+- Added `QuicConnectionTrait::peer_certificates` and `QuicConnection::peer_certificates` to
+  return the certificate chain a QUIC peer presented. Implementations that do not override the
+  trait method return `None`.
+- Re-exported `PeerCertificates` from `trillium`.
+
 ## [0.7.16] - 2026-12-10
 
 ### Added

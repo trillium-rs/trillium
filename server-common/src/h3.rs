@@ -13,7 +13,7 @@ use crate::{
 use priority::{PrioritizedStream, PriorityRegistry, transport_priority};
 use request_stream::RequestStream;
 use std::{any::Any, sync::Arc};
-use trillium::{Handler, KnownHeaderName, Listener, Transport, Upgrade};
+use trillium::{Handler, KnownHeaderName, Listener, PeerCertificates, Transport, Upgrade};
 use trillium_http::{
     HttpContext,
     h3::{H3Connection, H3Error, H3ErrorCode, H3StreamResult},
@@ -78,6 +78,7 @@ async fn run_h3_connection(
         .then(WebTransportDispatcher::new);
 
     log::trace!("new quic connection from {}", connection.remote_address());
+    let peer_certificates = connection.peer_certificates();
 
     let priorities = PriorityRegistry::default();
     h3.register_priority_callback({
@@ -102,6 +103,7 @@ async fn run_h3_connection(
         runtime,
         wt_dispatcher,
         listener,
+        peer_certificates,
         local_alt_svc,
         priorities,
     }
@@ -118,6 +120,7 @@ struct InboundBidiStreams<H, R> {
     runtime: R,
     wt_dispatcher: Option<WebTransportDispatcher>,
     listener: Option<Listener>,
+    peer_certificates: Option<PeerCertificates>,
     local_alt_svc: Option<&'static str>,
     priorities: PriorityRegistry,
 }
@@ -156,6 +159,7 @@ impl<H: Handler, R: RuntimeTrait> InboundBidiStreams<H, R> {
             self.priorities.clone(),
         );
         let listener = self.listener.clone();
+        let peer_certificates = self.peer_certificates.clone();
         let local_alt_svc = self.local_alt_svc;
 
         // Wrap the stream so RFC 9218 priority signals routed to its slot are applied to the QUIC
@@ -197,6 +201,9 @@ impl<H: Handler, R: RuntimeTrait> InboundBidiStreams<H, R> {
                             state.insert(addr);
                         }
                         state.insert(listener);
+                    }
+                    if let Some(peer_certificates) = peer_certificates {
+                        state.insert(peer_certificates);
                     }
                     if let Some(dispatcher) = wt_dispatcher {
                         state.insert(dispatcher);

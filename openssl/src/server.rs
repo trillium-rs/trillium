@@ -3,17 +3,17 @@ use openssl::{
     pkcs12::Pkcs12,
     pkey::{PKey, Private},
     ssl::{AlpnError, Ssl, SslAcceptor, SslMethod},
-    x509::X509,
+    x509::{X509, X509Ref},
 };
 use std::{
     borrow::Cow,
     fmt::{Debug, Formatter},
-    io,
+    io, iter,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
-use trillium_server_common::{Acceptor, AsyncRead, AsyncWrite, Transport};
+use trillium_server_common::{Acceptor, AsyncRead, AsyncWrite, PeerCertificates, Transport};
 
 /// trillium [`Acceptor`] for openssl
 #[derive(Clone)]
@@ -287,5 +287,18 @@ impl<T: Transport> Transport for OpenSslServerTransport<T> {
 
     fn negotiated_alpn(&self) -> Option<Cow<'_, [u8]>> {
         self.0.ssl().selected_alpn_protocol().map(Cow::Borrowed)
+    }
+
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        let ssl = self.0.ssl();
+        let end_entity = ssl.peer_certificate()?;
+        // On a server, openssl's peer chain leaves out the peer's own certificate.
+        let intermediates = ssl.peer_cert_chain().into_iter().flatten();
+        // A certificate that can't be re-encoded reads as no certificate, which fails closed.
+        let chain = iter::once(end_entity.to_der())
+            .chain(intermediates.map(X509Ref::to_der))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        PeerCertificates::new(chain)
     }
 }

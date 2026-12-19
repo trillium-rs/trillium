@@ -1,5 +1,5 @@
 use crate::{
-    Swansong, Transport, TypeSet,
+    PeerCertificates, Swansong, Transport, TypeSet,
     transport::{box_transport, unbox_transport},
 };
 use std::{
@@ -177,6 +177,16 @@ impl Conn {
     pub fn set_peer_ip(&mut self, peer_ip: Option<IpAddr>) -> &mut Self {
         self.inner.set_peer_ip(peer_ip);
         self
+    }
+
+    /// The certificate chain the client presented to authenticate itself, if any.
+    ///
+    /// This is `None` unless the connection's TLS configuration asked for a client certificate and
+    /// the client supplied one. It is read from this conn's [state](Conn::state), so a handler that
+    /// learns the client's certificate another way, such as from a trusted proxy that terminates
+    /// TLS, can provide it with [`Conn::insert_state`].
+    pub fn peer_certificates(&self) -> Option<&PeerCertificates> {
+        self.state()
     }
 
     /// for router implementations. pushes a route segment onto the path

@@ -1,4 +1,4 @@
-use crate::TcpKeepalive;
+use crate::{PeerCertificates, TcpKeepalive};
 use futures_lite::{AsyncRead, AsyncWrite};
 use std::{any::Any, borrow::Cow, io::Result, net::SocketAddr, time::Duration};
 
@@ -89,6 +89,18 @@ pub trait Transport: Any + AsyncRead + AsyncWrite + Unpin + Send + Sync + 'stati
     fn negotiated_alpn(&self) -> Option<Cow<'_, [u8]>> {
         None
     }
+
+    /// # The certificate chain the peer presented during the TLS handshake, if any.
+    ///
+    /// A TLS transport returns the chain its peer authenticated with once the handshake has
+    /// completed, or `None` if the peer presented no certificate. The default returns `None`,
+    /// which is the right answer for a transport that isn't TLS.
+    ///
+    /// The chain is assembled on each call, so a caller that needs it more than once should keep
+    /// the returned [`PeerCertificates`], which is cheap to clone.
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        None
+    }
 }
 
 impl Transport for Box<dyn Transport> {
@@ -114,6 +126,10 @@ impl Transport for Box<dyn Transport> {
 
     fn negotiated_alpn(&self) -> Option<Cow<'_, [u8]>> {
         (**self).negotiated_alpn()
+    }
+
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        (**self).peer_certificates()
     }
 }
 
