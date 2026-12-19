@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.24] - 2026-12-18
+
+### Fixed
+
+- A response whose status code `Status` has no variant for, such as a `529` or a CDN's `520`
+  through `530`, failed the request before its headers or body could be read. Over HTTP/2 it also
+  closed the connection, failing every other request in flight on it. `Conn::status` now reports
+  such a code as the `x00` status of its class, so a `499` reads as `Status::BadRequest`, and a
+  code outside 100–599 reads as `Status::InternalServerError`. The rest of the response is
+  delivered as received, and the original code is logged at debug level. Over HTTP/2 and HTTP/3
+  this takes effect with trillium-http 1.8.4.
+- An interim response with a `1xx` code that `Status` has no variant for, such as
+  `102 Processing`, failed the request. It is now skipped like any other interim response.
+
 ## [0.9.23] - 2026-12-17
 
 ### Added

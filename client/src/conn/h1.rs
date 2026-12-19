@@ -210,13 +210,23 @@ impl Conn {
         response_head::read_head(transport, buffer, context.config()).await
     }
 
-    async fn parse_head(&mut self) -> Result<()> {
+    /// Reads the next response head into the conn's status and response headers. Returns the
+    /// status code as it appeared on the wire, which `self.status` only approximates when
+    /// [`Status`] has no variant for it.
+    async fn parse_head(&mut self) -> Result<u16> {
         let head_len = self.read_head().await?;
         let head = response_head::parse_head(&self.buffer[..head_len])?;
         self.buffer.ignore_front(head_len);
 
         self.http_version = Some(head.version);
-        self.status = Some(Status::try_from(head.code)?);
+        let status = Status::from_code_lossy(head.code);
+        if status != head.code {
+            log::debug!(
+                "unrecognized status code {}, treating as {status}",
+                head.code
+            );
+        }
+        self.status = Some(status);
         // The network response head is authoritative: replace (not extend) any synthetic response
         // headers a handler may have set — e.g. a `Content-Length` from `set_response_body` — so
         // they can't merge with the wire headers into duplicates. Interim responses are cleared the
@@ -224,7 +234,7 @@ impl Conn {
         self.response_headers = head.headers;
 
         self.validate_response_headers()?;
-        Ok(())
+        Ok(head.code)
     }
 
     async fn send_body_and_parse_head(&mut self) -> Result<()> {
@@ -247,16 +257,18 @@ impl Conn {
             let outcome = runtime
                 .timeout(expect_continue_timeout, async {
                     loop {
-                        self.parse_head().await?;
+                        let code = self.parse_head().await?;
                         match self.status {
-                            Some(Status::Continue) => {
+                            // An unrecognized 1xx is also stored as `Status::Continue`, but it
+                            // doesn't invite the body.
+                            Some(Status::Continue) if code == 100 => {
                                 self.reset_interim_response_state();
                                 log::trace!("Received 100-continue, sending request body");
                                 return Ok(ExpectOutcome::SendBody);
                             }
                             Some(other) if is_interim(other) => {
                                 log::trace!(
-                                    "Received interim response {other} while awaiting \
+                                    "Received interim response {code} while awaiting \
                                      100-continue, continuing to wait"
                                 );
                                 self.reset_interim_response_state();

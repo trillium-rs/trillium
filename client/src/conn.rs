@@ -106,6 +106,10 @@ pub struct Conn {
     ///
     /// If the conn has not yet been sent, this will be None.
     ///
+    /// A response code that [`Status`] doesn't represent is reported as the `x00` status of its
+    /// class, so a `499` reads as [`Status::BadRequest`]. A code outside 100–599 reads as
+    /// [`Status::InternalServerError`].
+    ///
     /// ```
     /// use trillium_client::{Client, Status};
     /// use trillium_testing::{client_config, with_server};
