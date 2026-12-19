@@ -12,17 +12,13 @@ use trillium_client::{
     Client, Version, WebSocketConn,
     websocket::{self, Message},
 };
-use trillium_rustls::{
-    RustlsAcceptor, RustlsConfig,
-    rustls::{ClientConfig, RootCertStore},
-};
+use trillium_rustls::{RustlsAcceptor, RustlsClientConfig, RustlsConfig};
 use trillium_testing::{TestResult, harness, test};
 use trillium_websockets::websocket;
 
 struct TestCert {
     cert_pem: Vec<u8>,
     key_pem: Vec<u8>,
-    cert_der: trillium_rustls::rustls::pki_types::CertificateDer<'static>,
 }
 
 fn test_cert() -> TestCert {
@@ -32,18 +28,11 @@ fn test_cert() -> TestCert {
     TestCert {
         cert_pem: cert.pem().into_bytes(),
         key_pem: signing_key.serialize_pem().into_bytes(),
-        cert_der: cert.der().clone(),
     }
 }
 
-fn rustls_client_config(cert: &TestCert) -> ClientConfig {
-    let mut roots = RootCertStore::empty();
-    roots.add(cert.cert_der.clone()).unwrap();
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config
+fn rustls_client_config(cert: &TestCert) -> RustlsClientConfig {
+    RustlsClientConfig::from_root_cert_pem(&cert.cert_pem).unwrap()
 }
 
 fn echo_websocket() -> impl trillium::Handler {
@@ -102,7 +91,7 @@ fn spawn(handler: impl Handler, cert: &TestCert) -> (trillium_server_common::Ser
     (
         server,
         Client::new(RustlsConfig::new(
-            Arc::new(rustls_client_config(cert)),
+            rustls_client_config(cert),
             trillium_smol::ClientConfig::default(),
         )),
     )
@@ -285,7 +274,7 @@ async fn websocket_over_h2() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -324,7 +313,7 @@ async fn into_websocket_after_execution_is_an_error() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -357,7 +346,7 @@ async fn extended_connect_unsupported_when_server_lacks_setting() -> TestResult 
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
