@@ -197,6 +197,53 @@ fn indexed_static_status_ok() {
     assert_eq!(fs.pseudo_headers().status(), Some(Status::Ok));
 }
 
+/// A literal-without-indexing `:status` line, named by static index 8, carrying `value`.
+fn literal_status(value: &str) -> Vec<u8> {
+    let mut bytes = vec![0x08, u8::try_from(value.len()).unwrap()];
+    bytes.extend_from_slice(value.as_bytes());
+    bytes
+}
+
+#[test]
+fn unrecognized_status_reads_as_its_class() {
+    for (code, expected) in [
+        ("102", Status::Continue),
+        ("299", Status::Ok),
+        ("399", Status::MultipleChoice),
+        ("499", Status::BadRequest),
+        ("529", Status::InternalServerError),
+        ("000", Status::InternalServerError),
+        ("999", Status::InternalServerError),
+    ] {
+        let fs = decode(
+            &literal_status(code),
+            &mut fresh_table(),
+            DEFAULT_PROTOCOL_MAX,
+        )
+        .unwrap();
+        assert_eq!(fs.pseudo_headers().status(), Some(expected), "{code}");
+    }
+}
+
+#[test]
+fn status_that_is_not_three_digits_is_error() {
+    for value in ["", "20", "0200", "+20", "2xx"] {
+        assert!(
+            matches!(
+                decode(
+                    &literal_status(value),
+                    &mut fresh_table(),
+                    DEFAULT_PROTOCOL_MAX
+                ),
+                Err(HpackDecodeError::Compression(
+                    CompressionError::InvalidHeaderName
+                ))
+            ),
+            "{value:?}"
+        );
+    }
+}
+
 /// Regular (non-pseudo) header inserted via literal without indexing, using the
 /// accept-encoding static slot (index 16 has a non-empty value "gzip, deflate").
 /// We reference it purely for the name here, and supply an override value.

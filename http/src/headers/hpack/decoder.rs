@@ -328,10 +328,7 @@ fn insert_pseudo(
             pseudo_headers.set_method(Some(m));
         }
         PseudoHeaderName::Status => {
-            let s: Status = std::str::from_utf8(value_bytes)
-                .map_err(|_| CompressionError::InvalidHeaderName)?
-                .parse()
-                .map_err(|_| CompressionError::InvalidHeaderName)?;
+            let s = Status::parse_lossy(value_bytes).ok_or(CompressionError::InvalidHeaderName)?;
             pseudo_headers.set_status(Some(s));
         }
         PseudoHeaderName::Authority

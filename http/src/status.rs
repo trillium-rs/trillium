@@ -440,13 +440,40 @@ impl Status {
     #[cfg(feature = "unstable")]
     #[doc(hidden)]
     pub fn from_code_lossy(code: u16) -> Self {
-        Self::try_from(code).unwrap_or(match code / 100 {
+        Self::try_from(code).unwrap_or_else(|_| Self::fallback_for(code))
+    }
+
+    /// The status that stands in for an unrecognized `code`: the `x00` status of its class, or
+    /// [`Status::InternalServerError`] for a code outside 100–599.
+    const fn fallback_for(code: u16) -> Self {
+        match code / 100 {
             1 => Self::Continue,
             2 => Self::Ok,
             3 => Self::MultipleChoice,
             4 => Self::BadRequest,
             _ => Self::InternalServerError,
-        })
+        }
+    }
+
+    /// Parses the value of a `:status` pseudo-header received from a peer, which is exactly three
+    /// digits. A code this type doesn't represent is read as its
+    /// [fallback](Self::fallback_for), and logged at debug level since the original code is not
+    /// kept. Any other value is `None`.
+    pub(crate) fn parse_lossy(value: &[u8]) -> Option<Self> {
+        let &[hundreds, tens, ones] = value else {
+            return None;
+        };
+        if ![hundreds, tens, ones].iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let code =
+            u16::from(hundreds - b'0') * 100 + u16::from(tens - b'0') * 10 + u16::from(ones - b'0');
+
+        Some(Self::try_from(code).unwrap_or_else(|_| {
+            let status = Self::fallback_for(code);
+            log::debug!("unrecognized status code {code}, treating as {status}");
+            status
+        }))
     }
 
     /// Retrieve a string representation of the status code (just the number, not the reason).

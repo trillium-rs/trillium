@@ -242,10 +242,7 @@ fn entry_field_line(
         }
         EntryName::Pseudo(PseudoHeaderName::Status) => {
             return Ok(FieldLine::Pseudo(PseudoHeader::Status(
-                std::str::from_utf8(&value)
-                    .map_err(|_| err())?
-                    .parse()
-                    .map_err(|_| err())?,
+                Status::parse_lossy(&value).ok_or_else(err)?,
             )));
         }
         EntryName::Pseudo(other) => {

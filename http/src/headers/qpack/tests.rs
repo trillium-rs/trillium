@@ -336,6 +336,37 @@ fn decode_accepts_distinct_pseudos_in_order() {
     assert_eq!(pseudos.path.as_deref(), Some("/"));
 }
 
+/// RIC=0, base=0, then a literal `:status` line named by static index 25 (0x5F 0x0A: the
+/// 4-bit prefix saturated at 15, plus 10) carrying `value`.
+fn literal_status(value: &str) -> Vec<u8> {
+    let mut buf = vec![0x00, 0x00, 0x5F, 0x0A, u8::try_from(value.len()).unwrap()];
+    buf.extend_from_slice(value.as_bytes());
+    buf
+}
+
+#[test]
+fn decode_reads_unrecognized_status_as_its_class() {
+    for (code, expected) in [
+        ("102", Status::Continue),
+        ("299", Status::Ok),
+        ("399", Status::MultipleChoice),
+        ("499", Status::BadRequest),
+        ("529", Status::InternalServerError),
+        ("000", Status::InternalServerError),
+        ("999", Status::InternalServerError),
+    ] {
+        let (pseudos, _) = decode(&literal_status(code)).unwrap().into_parts();
+        assert_eq!(pseudos.status, Some(expected), "{code}");
+    }
+}
+
+#[test]
+fn decode_rejects_status_that_is_not_three_digits() {
+    for value in ["", "20", "0200", "+20", "2xx"] {
+        assert!(decode(&literal_status(value)).is_err(), "{value:?}");
+    }
+}
+
 // --- Dynamic table: blocked-streams enforcement ---
 
 #[test]
