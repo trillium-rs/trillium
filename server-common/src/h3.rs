@@ -2,6 +2,9 @@
 
 mod priority;
 mod request_stream;
+#[cfg(test)]
+mod tests;
+mod uni_streams;
 pub mod web_transport;
 use crate::{
     ArcHandler, ArcedQuicEndpoint, BoxedBidiStream, QuicConnection, QuicTransportReceive,
@@ -13,7 +16,11 @@ use std::{any::Any, sync::Arc};
 use trillium::{Handler, KnownHeaderName, Listener, Transport, Upgrade};
 use trillium_http::{
     HttpContext,
-    h3::{H3Connection, H3Error, H3ErrorCode, H3StreamResult, UniStreamResult},
+    h3::{H3Connection, H3Error, H3ErrorCode, H3StreamResult},
+};
+use uni_streams::{
+    spawn_inbound_uni_streams, spawn_outbound_control_stream, spawn_qpack_decoder_stream,
+    spawn_qpack_encoder_stream,
 };
 use web_transport::{WebTransportDispatcher, WebTransportStream};
 
@@ -292,160 +299,6 @@ fn into_request_stream(transport: Box<dyn Transport>) -> Option<Box<RequestStrea
     (transport as Box<dyn Any>).downcast().ok()
 }
 
-fn spawn_inbound_uni_streams(
-    connection: &QuicConnection,
-    h3: &Arc<H3Connection>,
-    runtime: &impl RuntimeTrait,
-    wt_dispatcher: &Option<WebTransportDispatcher>,
-) {
-    let (connection, h3, runtime, wt_dispatcher) = (
-        connection.clone(),
-        h3.clone(),
-        runtime.clone(),
-        wt_dispatcher.clone(),
-    );
-    runtime.clone().spawn_detached(async move {
-        while let Some(Ok((_stream_id, recv))) =
-            h3.swansong().interrupt(connection.accept_uni()).await
-        {
-            let (connection, h3, wt_dispatcher) =
-                (connection.clone(), h3.clone(), wt_dispatcher.clone());
-
-            runtime.spawn_detached(async move {
-                // RFC 9114 §8.1 / RFC 9204 §6 connection-level errors must close the
-                // QUIC connection while the recv stream is still alive — otherwise
-                // quinn's RecvStream::drop sends STOP_SENDING, and the peer's malformed
-                // RESET_STREAM response can race ahead and override our app error code
-                // with FINAL_SIZE_ERROR on the wire. The closure fires inside
-                // process_inbound_uni_with_close before stream drops, so the close sets
-                // quinn's conn.error first and the drop becomes a no-op.
-                let close_connection = {
-                    let connection = connection.clone();
-                    let h3 = h3.clone();
-                    move |code: H3ErrorCode| {
-                        connection.close(code.into(), code.reason().as_bytes());
-                        h3.shut_down();
-                    }
-                };
-                let result = h3
-                    .process_inbound_uni_with_close(recv, close_connection)
-                    .await;
-
-                match result {
-                    Ok(UniStreamResult::Handled) => {}
-                    Ok(UniStreamResult::WebTransport {
-                        session_id,
-                        mut stream,
-                        buffer,
-                    }) => {
-                        if let Some(dispatcher) = &wt_dispatcher {
-                            dispatcher.dispatch(WebTransportStream::Uni {
-                                session_id,
-                                stream: Box::new(stream),
-                                buffer: buffer.into(),
-                            });
-                        } else {
-                            stream.stop(H3ErrorCode::StreamCreationError.into());
-                        }
-                    }
-
-                    Ok(UniStreamResult::Unknown { mut stream, .. }) => {
-                        stream.stop(H3ErrorCode::StreamCreationError.into());
-                    }
-
-                    Err(error) => {
-                        // Connection-level protocol errors already fired the close
-                        // callback above; this call is a no-op for the close path
-                        // (idempotent) and still useful for logging plus I/O errors.
-                        handle_h3_error(error, &connection, &h3);
-                    }
-                }
-            });
-        }
-
-        h3.shut_down();
-    });
-}
-
-fn spawn_qpack_decoder_stream(
-    connection: &QuicConnection,
-    h3: &Arc<H3Connection>,
-    runtime: &impl RuntimeTrait,
-) {
-    let (connection, h3) = (connection.clone(), h3.clone());
-
-    runtime.spawn_detached(async move {
-        log::trace!("H3: opening outbound QPACK decoder stream");
-        let stream = match connection.open_uni().await {
-            Ok((_stream_id, stream)) => stream,
-            Err(err) => {
-                log::error!("H3: open_uni for QPACK decoder stream failed: {err:?}");
-                h3.shut_down();
-                return;
-            }
-        };
-
-        let result = h3.run_decoder(stream).await;
-
-        if let Err(error) = result {
-            handle_h3_error(error, &connection, &h3);
-        }
-        // run_decoder shuts the connection down on return.
-    });
-}
-
-fn spawn_qpack_encoder_stream(
-    connection: &QuicConnection,
-    h3: &Arc<H3Connection>,
-    runtime: &impl RuntimeTrait,
-) {
-    let (connection, h3) = (connection.clone(), h3.clone());
-    runtime.spawn_detached(async move {
-        log::trace!("H3: opening outbound QPACK encoder stream");
-        let stream = match connection.open_uni().await {
-            Ok((_stream_id, stream)) => stream,
-            Err(err) => {
-                log::error!("H3: open_uni for QPACK encoder stream failed: {err:?}");
-                h3.shut_down();
-                return;
-            }
-        };
-
-        let result = h3.run_encoder(stream).await;
-
-        if let Err(error) = result {
-            handle_h3_error(error, &connection, &h3);
-        }
-        // run_encoder shuts the connection down on return.
-    });
-}
-
-fn spawn_outbound_control_stream(
-    connection: &QuicConnection,
-    h3: &Arc<H3Connection>,
-    runtime: &impl RuntimeTrait,
-) {
-    let (connection, h3) = (connection.clone(), h3.clone());
-    runtime.spawn_detached(async move {
-        log::trace!("H3: opening outbound control stream");
-        let stream = match connection.open_uni().await {
-            Ok((_stream_id, stream)) => stream,
-            Err(err) => {
-                log::error!("H3: open_uni for outbound control stream failed: {err:?}");
-                h3.shut_down();
-                return;
-            }
-        };
-
-        let result = h3.run_outbound_control(stream).await;
-
-        if let Err(error) = result {
-            handle_h3_error(error, &connection, &h3);
-        }
-        // run_outbound_control shuts the connection down on return.
-    });
-}
-
 fn handle_h3_error(error: H3Error, connection: &QuicConnection, h3: &H3Connection) {
     log::debug!("H3 error: {error}");
     if let H3Error::Protocol(code) = error
@@ -453,86 +306,5 @@ fn handle_h3_error(error: H3Error, connection: &QuicConnection, h3: &H3Connectio
     {
         connection.close(code.into(), code.reason().as_bytes());
         h3.shut_down();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        RequestStream, into_request_stream,
-        priority::{PrioritizedStream, PriorityRegistry},
-        request_stream,
-    };
-    use crate::{BoxedBidiStream, QuicTransportBidi, QuicTransportReceive, QuicTransportSend};
-    use futures_lite::{AsyncRead, AsyncWrite};
-    use std::{
-        io,
-        pin::Pin,
-        sync::{Arc, Mutex},
-        task::{Context, Poll},
-    };
-    use trillium::Transport;
-
-    /// A bidi stream that records the stream-level signals sent through it.
-    struct RecordingBidi(Arc<Mutex<Vec<String>>>);
-
-    impl AsyncRead for RecordingBidi {
-        fn poll_read(
-            self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            _: &mut [u8],
-        ) -> Poll<io::Result<usize>> {
-            Poll::Ready(Ok(0))
-        }
-    }
-
-    impl AsyncWrite for RecordingBidi {
-        fn poll_write(
-            self: Pin<&mut Self>,
-            _: &mut Context<'_>,
-            buf: &[u8],
-        ) -> Poll<io::Result<usize>> {
-            Poll::Ready(Ok(buf.len()))
-        }
-
-        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Poll::Ready(Ok(()))
-        }
-    }
-
-    impl QuicTransportReceive for RecordingBidi {
-        fn stop(&mut self, code: u64) {
-            self.0.lock().unwrap().push(format!("stop {code}"));
-        }
-    }
-
-    impl QuicTransportSend for RecordingBidi {
-        fn reset(&mut self, code: u64) {
-            self.0.lock().unwrap().push(format!("reset {code}"));
-        }
-    }
-
-    impl Transport for RecordingBidi {}
-    impl QuicTransportBidi for RecordingBidi {}
-
-    #[test]
-    fn a_request_stream_is_recoverable_from_its_erased_transport() {
-        let signals = Arc::new(Mutex::new(Vec::new()));
-        let registry = PriorityRegistry::default();
-        let quic_stream: BoxedBidiStream = Box::new(RecordingBidi(Arc::clone(&signals)));
-        let mut transport: Box<dyn Transport> = Box::new(RequestStream::new(
-            PrioritizedStream::new(quic_stream, registry.register(0), 0),
-        ));
-
-        let stream = request_stream(&mut transport).expect("erased as a RequestStream");
-        stream.stop(1);
-        stream.reset(2);
-        assert_eq!(*signals.lock().unwrap(), ["stop 1", "reset 2"]);
-
-        assert!(into_request_stream(transport).is_some());
     }
 }
