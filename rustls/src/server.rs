@@ -41,15 +41,21 @@ impl RustlsAcceptor {
     /// [`ServerConfig`], use ServerConfig's `Into<RustlsAcceptor>`, eg
     ///
     /// ```rust,no_run
-    /// use trillium_rustls::{RustlsAcceptor, rustls::ServerConfig};
+    /// use trillium_rustls::{
+    ///     RustlsAcceptor,
+    ///     rustls::{ServerConfig, crypto::aws_lc_rs},
+    /// };
     /// # use trillium_rustls::rustls::pki_types::{PrivateKeyDer, pem::PemObject};
     /// # let certs = vec![];
     /// # let private_key = PrivateKeyDer::from_pem_slice(b"").unwrap();
-    /// let rustls_acceptor: RustlsAcceptor = ServerConfig::builder()
-    ///     .with_no_client_auth()
-    ///     .with_single_cert(certs, private_key)
-    ///     .expect("could not build rustls ServerConfig")
-    ///     .into();
+    /// let rustls_acceptor: RustlsAcceptor =
+    ///     ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+    ///         .with_safe_default_protocol_versions()
+    ///         .expect("provider does not support the default protocol versions")
+    ///         .with_no_client_auth()
+    ///         .with_single_cert(certs, private_key)
+    ///         .expect("could not build rustls ServerConfig")
+    ///         .into();
     /// ```
     ///
     /// # Example

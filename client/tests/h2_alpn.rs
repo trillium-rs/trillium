@@ -8,21 +8,16 @@ use futures_lite::{AsyncRead, AsyncReadExt, io::Cursor};
 use std::{
     io,
     pin::Pin,
-    sync::Arc,
     task::{Context, Poll},
 };
 use trillium::Conn;
 use trillium_client::{Body, BodySource, Client, Headers, Version};
-use trillium_rustls::{
-    RustlsAcceptor, RustlsConfig,
-    rustls::{ClientConfig, RootCertStore},
-};
+use trillium_rustls::{RustlsAcceptor, RustlsClientConfig, RustlsConfig};
 use trillium_testing::{TestResult, harness, test};
 
 struct TestCert {
     cert_pem: Vec<u8>,
     key_pem: Vec<u8>,
-    cert_der: trillium_rustls::rustls::pki_types::CertificateDer<'static>,
 }
 
 fn test_cert() -> TestCert {
@@ -32,18 +27,11 @@ fn test_cert() -> TestCert {
     TestCert {
         cert_pem: cert.pem().into_bytes(),
         key_pem: signing_key.serialize_pem().into_bytes(),
-        cert_der: cert.der().clone(),
     }
 }
 
-fn rustls_client_config(cert: &TestCert) -> ClientConfig {
-    let mut roots = RootCertStore::empty();
-    roots.add(cert.cert_der.clone()).unwrap();
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config
+fn rustls_client_config(cert: &TestCert) -> RustlsClientConfig {
+    RustlsClientConfig::from_root_cert_pem(&cert.cert_pem).unwrap()
 }
 
 async fn version_handler(conn: Conn) -> Conn {
@@ -129,7 +117,7 @@ async fn alpn_negotiates_h2() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -164,7 +152,7 @@ async fn h2_post_with_body() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -195,7 +183,7 @@ async fn h2_bidirectional_trailers() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -243,7 +231,7 @@ async fn h2_owned_body_trailers() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -293,7 +281,7 @@ async fn explicit_http1_1_hint_suppresses_alpn_h2() -> TestResult {
     let port = info.tcp_socket_addr().unwrap().port();
 
     let client = Client::new(RustlsConfig::new(
-        Arc::new(rustls_client_config(&cert)),
+        rustls_client_config(&cert),
         trillium_smol::ClientConfig::default(),
     ))
     .with_base(format!("https://localhost:{port}"));
@@ -325,7 +313,7 @@ async fn without_http2_forces_h1() -> TestResult {
 
     let client = Client::new(
         RustlsConfig::new(
-            Arc::new(rustls_client_config(&cert)),
+            rustls_client_config(&cert),
             trillium_smol::ClientConfig::default(),
         )
         .without_http2(),

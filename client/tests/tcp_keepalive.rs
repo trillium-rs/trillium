@@ -6,10 +6,7 @@ use std::{
 };
 use trillium_client::{Client, Connector, TcpKeepalive, Url};
 use trillium_macros::{AsyncRead, AsyncWrite};
-use trillium_rustls::{
-    RustlsAcceptor, RustlsConfig,
-    rustls::{ClientConfig, RootCertStore},
-};
+use trillium_rustls::{RustlsAcceptor, RustlsClientConfig, RustlsConfig};
 use trillium_server_common::{AsyncRead, AsyncWrite, Destination, Transport};
 use trillium_testing::{TestResult, harness, test};
 
@@ -129,15 +126,10 @@ async fn applied_beneath_tls() -> TestResult {
         .spawn("ok");
     let port = server.info().await.tcp_socket_addr().unwrap().port();
 
-    let mut roots = RootCertStore::empty();
-    roots.add(cert.der().clone()).unwrap();
-    let tls = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let tls = RustlsClientConfig::from_root_cert_pem(cert.pem().as_bytes())?;
 
     let (connector, applied) = Recording::new(trillium_smol::ClientConfig::default());
-    let client =
-        Client::new(RustlsConfig::new(Arc::new(tls), connector)).with_tcp_keepalive(keepalive());
+    let client = Client::new(RustlsConfig::new(tls, connector)).with_tcp_keepalive(keepalive());
 
     let _conn = client
         .get(format!("https://localhost:{port}/"))
