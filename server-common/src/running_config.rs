@@ -1,7 +1,9 @@
 use crate::{Acceptor, ArcHandler, RuntimeTrait, Server, h2, unmap_ipv4};
 use futures_lite::{AsyncReadExt, AsyncWriteExt};
 use std::{io::ErrorKind, net::IpAddr, sync::Arc, time::Duration};
-use trillium::{Conn, Handler, KnownHeaderName, Listener, TcpKeepalive, Transport};
+use trillium::{
+    Conn, Handler, KnownHeaderName, Listener, PeerCertificates, TcpKeepalive, Transport,
+};
 use trillium_http::{
     Error, HttpContext, SERVICE_UNAVAILABLE,
     h1::{H1Connection, H1ConnectionResult},
@@ -114,6 +116,8 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
             }
         };
 
+        let peer_certificates = transport.peer_certificates();
+
         // Dispatch by ALPN if present:
         //   - `h2`        → run HTTP/2 directly
         //   - `http/1.1`  → respect the negotiation, run HTTP/1 without peeking
@@ -126,7 +130,8 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
 
         match alpn_dispatch {
             AlpnDispatch::H2 => {
-                self.run_h2(transport, handler, peer_ip, listener).await;
+                self.run_h2(transport, handler, peer_ip, listener, peer_certificates)
+                    .await;
                 return;
             }
             AlpnDispatch::H1 => {
@@ -136,11 +141,12 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
                         // cloned per request: this closure is `FnMut`, invoked once per keep-alive
                         // request, and each `async move` body takes ownership of its provenance.
                         let listener = listener.clone();
+                        let peer_certificates = peer_certificates.clone();
                         async move {
                             conn.set_peer_ip(peer_ip);
                             conn.set_secure(is_secure);
                             let mut conn = Conn::from(conn);
-                            stamp_listener(&mut conn, listener);
+                            stamp_provenance(&mut conn, listener, peer_certificates);
                             if let Some(alt_svc) = local_alt_svc {
                                 conn.response_headers_mut()
                                     .try_insert(KnownHeaderName::AltSvc, alt_svc);
@@ -170,7 +176,8 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
         };
         if peek.as_slice() == h2::CLIENT_PREFACE {
             let transport = h2::Prefixed::new(peek, transport);
-            self.run_h2(transport, handler, peer_ip, listener).await;
+            self.run_h2(transport, handler, peer_ip, listener, peer_certificates)
+                .await;
             return;
         }
         let handler_ref = &handler;
@@ -178,11 +185,12 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
             .with_initial_bytes(peek)
             .run(|mut conn| {
                 let listener = listener.clone();
+                let peer_certificates = peer_certificates.clone();
                 async move {
                     conn.set_peer_ip(peer_ip);
                     conn.set_secure(is_secure);
                     let mut conn = Conn::from(conn);
-                    stamp_listener(&mut conn, listener);
+                    stamp_provenance(&mut conn, listener, peer_certificates);
                     if let Some(alt_svc) = local_alt_svc {
                         conn.response_headers_mut()
                             .try_insert(KnownHeaderName::AltSvc, alt_svc);
@@ -202,15 +210,22 @@ impl<S: Server, A: Acceptor<<S as Server>::Transport>> RunningConfig<S, A> {
     }
 }
 
-/// Stamp a conn's listener provenance: the [`Listener`] itself, plus its
-/// [`SocketAddr`](std::net::SocketAddr) as the ingress address when the listener is addressed
-/// (TCP/QUIC, not a Unix socket).
-fn stamp_listener(conn: &mut Conn, listener: Option<Listener>) {
+/// Stamp a conn with what is known about the connection it arrived on: the [`Listener`] itself,
+/// its [`SocketAddr`](std::net::SocketAddr) as the ingress address when the listener is addressed
+/// (TCP/QUIC, not a Unix socket), and the certificate chain the peer authenticated with.
+pub(crate) fn stamp_provenance(
+    conn: &mut Conn,
+    listener: Option<Listener>,
+    peer_certificates: Option<PeerCertificates>,
+) {
     if let Some(listener) = listener {
         if let Some(addr) = listener.socket_addr() {
             conn.insert_state(addr);
         }
         conn.insert_state(listener);
+    }
+    if let Some(peer_certificates) = peer_certificates {
+        conn.insert_state(peer_certificates);
     }
 }
 

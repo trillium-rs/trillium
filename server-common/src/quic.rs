@@ -1,7 +1,7 @@
 use crate::{Server, Transport};
 use futures_lite::{AsyncRead, AsyncWrite};
 use std::{borrow::Cow, future::Future, io, net::SocketAddr, pin::Pin};
-use trillium::Info;
+use trillium::{Info, PeerCertificates};
 use trillium_http::PeerGone;
 
 mod boxed_streams;
@@ -108,6 +108,13 @@ pub trait QuicConnectionTrait: Clone + Send + Sync + 'static {
     ///
     /// Returns `None` if the peer does not support datagrams.
     fn max_datagram_size(&self) -> Option<usize>;
+
+    /// The certificate chain the peer presented during the handshake, if any.
+    ///
+    /// The default returns `None`.
+    fn peer_certificates(&self) -> Option<PeerCertificates> {
+        None
+    }
 }
 
 /// Configuration for a QUIC endpoint, provided by the user at server setup time.

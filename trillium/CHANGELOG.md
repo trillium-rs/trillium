@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-19
+
+### Added
+
+- Added `PeerCertificates` to store the DER-encoded certificate chain a TLS peer presented to
+  authenticate itself.
+- Added `Conn::peer_certificates` to read the client's certificate chain from conn state. It
+  returns the chain when you configure TLS to request client certificates and the client supplies
+  one, or when a handler inserts one into conn state.
+- Added `Transport::peer_certificates` to return the certificate chain a transport's peer
+  presented. The default implementation returns `None`.
+
 ## [1.5.1] - 2026-12-17
 
 ### Fixed
