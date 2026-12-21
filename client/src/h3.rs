@@ -125,7 +125,7 @@ impl H3ClientState {
                     // On error `?` returns and `guard` drops, waking waiters to retry; on success
                     // `resolve_ready` pools the connection and hands waiters a clone.
                     let entry = self
-                        .connect_quic(host, port, addrs, connector, context)
+                        .connect_quic(origin, host, port, addrs, connector, context)
                         .await?;
                     let expiry = idle_timeout.map(|timeout| Instant::now() + timeout);
                     guard.resolve_ready(entry.clone(), expiry);
@@ -136,8 +136,11 @@ impl H3ClientState {
     }
 
     /// Establish a fresh QUIC connection to `host:port` and spawn its mandatory HTTP/3 streams.
+    ///
+    /// `host` only locates the endpoint. The peer must present a certificate valid for `origin`.
     async fn connect_quic(
         &self,
+        origin: &Origin,
         host: &str,
         port: u16,
         addrs: &[SocketAddr],
@@ -158,7 +161,7 @@ impl H3ClientState {
         };
 
         let endpoint = self.endpoint_for(addr)?;
-        let conn = endpoint.connect(addr, host).await?;
+        let conn = endpoint.connect(addr, &server_name(origin)?).await?;
 
         Ok(setup_h3_connection(conn, context, &connector.runtime()))
     }
@@ -209,6 +212,17 @@ impl H3ClientState {
             endpoint_v4: OnceLockEndpoint::default(),
             endpoint_v6: OnceLockEndpoint::default(),
         }
+    }
+}
+
+/// The name a peer's certificate must be valid for in order to speak for `origin`.
+fn server_name(origin: &Origin) -> io::Result<String> {
+    match origin {
+        Origin::Tuple(_, host, _) => Ok(host.to_string()),
+        Origin::Opaque(_) => Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "origin has no host to authenticate",
+        )),
     }
 }
 
