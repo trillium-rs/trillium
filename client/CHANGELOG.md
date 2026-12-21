@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] - 2026-12-21
+
+### Security
+
+- A client built with `Client::new_with_quic` could accept an HTTP/3 server that had no valid
+  certificate for the requested origin. When an `Alt-Svc` header pointed an origin at a different
+  host, the client checked the certificate against that host's name instead of the origin's. Anyone
+  able to influence that header could receive requests meant for the origin and forge its responses,
+  using a certificate for a host of their own. The certificate must now be valid for the origin, and
+  the client falls back to HTTP/2 or HTTP/1.1 when it isn't. Clients built with `Client::new` are
+  unaffected.
+
 ## [0.8.4] - 2026-05-11
 
 ### Fixed

@@ -71,6 +71,8 @@ impl H3ClientState {
     ///
     /// When a new connection is established, spawns the mandatory HTTP/3 control and QPACK
     /// streams using `H3Connection` from trillium-http.
+    ///
+    /// `host` only locates the endpoint. The peer must present a certificate valid for `origin`.
     pub(crate) async fn get_or_create_quic_conn(
         &self,
         origin: &Origin,
@@ -90,7 +92,7 @@ impl H3ClientState {
             .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "no addresses resolved for host"))?;
 
         let endpoint = self.endpoint_for(addr)?;
-        let conn = endpoint.connect(addr, host).await?;
+        let conn = endpoint.connect(addr, &server_name(origin)?).await?;
 
         let entry = setup_h3_connection(conn, context, &connector.runtime());
 
@@ -130,6 +132,17 @@ impl H3ClientState {
             endpoint_v4: OnceLockEndpoint::default(),
             endpoint_v6: OnceLockEndpoint::default(),
         }
+    }
+}
+
+/// The name a peer's certificate must be valid for in order to speak for `origin`.
+fn server_name(origin: &Origin) -> io::Result<String> {
+    match origin {
+        Origin::Tuple(_, host, _) => Ok(host.to_string()),
+        Origin::Opaque(_) => Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "origin has no host to authenticate",
+        )),
     }
 }
 
