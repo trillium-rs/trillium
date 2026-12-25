@@ -24,7 +24,7 @@ futures-lite = "2.6.1"
 listenfd = "1.0.2"
 log = "0.4.29"
 pin-project-lite = "0.2.17"
-smallvec = { version = "1.15.1", features = ["const_new"] }
+smallvec = { version = "2.0.0", features = ["const_new"] }
 socket2 = { version = "0.6", features = ["all"], optional = true }
 swansong = "0.3.4"
 trillium = { version = "1.6.0", path = "../trillium" }

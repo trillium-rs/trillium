@@ -34,7 +34,7 @@ memchr = "2.8.0"
 mime = "0.3.17"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 rkyv = { version = "0.8.17", optional = true }
-smallvec = { version = "1.15.1", features = ["const_new"] }
+smallvec = { version = "2.0.0", features = ["const_new"] }
 compact_str = "0.10"
 thiserror = "2.0.18"
 trillium-macros.workspace = true
